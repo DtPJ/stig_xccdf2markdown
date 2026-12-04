@@ -17,6 +17,8 @@ import sys
 import platform
 import io
 
+from markdown_formatter import format_markdown
+
 # Fix console encoding for Windows
 if platform.system() == "Windows":
     # Set console encoding to UTF-8 for Windows
@@ -32,6 +34,10 @@ XSLT_FILE = os.environ.get('STIG_XSLT_FILE', "xccdf_to_markdown.xsl")
 
 # Container detection - helps optimize settings when running in Podman
 IS_CONTAINER = os.environ.get('CONTAINER_ENV', 'false').lower() == 'true'
+
+# Post-process XSLT output with markdown_formatter (fences code blocks, etc.).
+# Disable with --no-format or STIG_FORMAT_MARKDOWN=false
+FORMAT_MARKDOWN = os.environ.get('STIG_FORMAT_MARKDOWN', 'true').lower() != 'false'
 
 def create_directories():
     """Create necessary directories if they don't exist."""
@@ -754,7 +760,7 @@ def download_file(url, directory, session=None, cookies=None):
         print(f"Error: Failed to download {url}. {e}")
         return None
 
-def process_existing_zips(xslt_transformer):
+def process_existing_zips(xslt_transformer, apply_format=True):
     """Process all existing ZIP files in the download directory without downloading new ones."""
     print(f"\n--- Processing Existing ZIP Files ---")
     
@@ -776,13 +782,13 @@ def process_existing_zips(xslt_transformer):
     
     for i, zip_path in enumerate(zip_files, 1):
         print(f"\nProcessing ZIP file {i}/{len(zip_files)}: {os.path.basename(zip_path)}")
-        xml_found, xml_processed = process_stig_zip(zip_path, xslt_transformer)
+        xml_found, xml_processed = process_stig_zip(zip_path, xslt_transformer, apply_format)
         total_xml_files_found += xml_found
         total_xml_files_processed += xml_processed
     
     return total_xml_files_found, total_xml_files_processed
 
-def process_stig_zip(zip_path, xslt_transformer):
+def process_stig_zip(zip_path, xslt_transformer, apply_format=True):
     """
     Extracts a .zip file, finds all .xml files, and converts them to Markdown.
     Returns: (xml_files_found, xml_files_processed_successfully)
@@ -809,13 +815,22 @@ def process_stig_zip(zip_path, xslt_transformer):
                         # Apply the XSLT transformation
                         markdown_result = xslt_transformer(xml_doc)
                         
+                        markdown_text = str(markdown_result)
+                        
+                        # Run the formatter so the final product is clean, fenced Markdown
+                        if apply_format:
+                            try:
+                                markdown_text = format_markdown(markdown_text)
+                            except Exception as fmt_err:
+                                print(f"    -> Warning: formatter failed, writing unformatted output. {fmt_err}")
+                        
                         # Create a clean filename for the output
                         base_name = os.path.splitext(os.path.basename(file_info.filename))[0]
                         output_md_path = os.path.join(OUTPUT_DIR, f"{base_name}.md")
                         
                         # Save the transformed content
                         with open(output_md_path, 'w', encoding='utf-8') as f:
-                            f.write(str(markdown_result))
+                            f.write(markdown_text)
                         print(f"    -> Successfully converted to {output_md_path}")
                         xml_files_processed += 1
                         
@@ -873,6 +888,9 @@ Examples:
     parser.add_argument('--no-headless', action='store_true',
                         help='Run browser in visible mode (same as STIG_HEADLESS=false)')
     
+    parser.add_argument('--no-format', action='store_true',
+                        help='Skip the markdown_formatter post-processing step')
+    
     # Output options
     parser.add_argument('--quiet', action='store_true',
                         help='Minimal output, only show errors and summary')
@@ -884,6 +902,7 @@ Examples:
 def main():
     """Main function to run the STIG downloader and converter."""
     args = parse_arguments()
+    apply_format = FORMAT_MARKDOWN and not args.no_format
     
     # Handle conflicting arguments
     if args.process_only and (args.skip_download or args.download_only):
@@ -927,7 +946,7 @@ def main():
         print("\n--- Process-Only Mode ---")
         print("Skipping web scraping and downloads, processing existing ZIP files...")
         
-        total_xml_files_found, total_xml_files_processed = process_existing_zips(xslt_transformer)
+        total_xml_files_found, total_xml_files_processed = process_existing_zips(xslt_transformer, apply_format)
         
         print("\n" + "=" * 70)
         print("                    PROCESS-ONLY MODE SUMMARY")
@@ -1029,7 +1048,7 @@ def main():
     
     for i, zip_path in enumerate(downloaded_zip_paths, 1):
         print(f"\nProcessing ZIP file {i}/{len(downloaded_zip_paths)}...")
-        xml_found, xml_processed = process_stig_zip(zip_path, xslt_transformer)
+        xml_found, xml_processed = process_stig_zip(zip_path, xslt_transformer, apply_format)
         total_xml_files_found += xml_found
         total_xml_files_processed += xml_processed
     

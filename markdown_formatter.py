@@ -17,7 +17,7 @@ _REGISTRY_RE = re.compile(r'(?i)^\s*(?:windows registry editor version|hkey_(?:l
 
 _INSTRUCTION_RE = re.compile(
     r'(?i)\b(?:run|use|execute|enter|type|issue|perform|verify|configure|open)\b.{0,30}(?:command|below|following|prompt|console)|'
-    r'(?i)\b(?:from the command line|at the command prompt|in a command prompt|in a powershell prompt)\b'
+    r'\b(?:from the command line|at the command prompt|in a command prompt|in a powershell prompt)\b'
 )
 
 
@@ -58,6 +58,11 @@ class MarkdownFormatter:
 
             if _HEADING_RE.match(line):
                 output.append(line)
+                i += 1
+                continue
+
+            if self._is_plain_line(line):
+                output.append(self.format_inline(line))
                 i += 1
                 continue
 
@@ -119,7 +124,7 @@ class MarkdownFormatter:
                 end += 1
             return 'powershell', end
 
-        if _SQL_RE.search(line) and not _INSTRUCTION_RE.search(line):
+        if _SQL_RE.search(line) and not _INSTRUCTION_RE.search(line) and not line.endswith('.'):
             end = i
             while end < len(lines):
                 candidate = lines[end].strip()
@@ -175,6 +180,12 @@ class MarkdownFormatter:
             return 'text', end
 
         return None, i
+
+    @staticmethod
+    def _is_plain_line(line: str) -> bool:
+        """Lines that are Markdown metadata or labels, never code."""
+        stripped = line.strip()
+        return bool(stripped.startswith('**') or re.match(r'^CAT\s+I{1,3}$', stripped))
 
     def _is_structured_block(self, lines: List[str], i: int) -> bool:
         sample = [line.strip() for line in lines[i:min(i + 8, len(lines))] if line.strip()]

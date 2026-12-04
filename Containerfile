@@ -59,6 +59,7 @@ RUN python3.11 -m pip install --upgrade --no-cache-dir pip \
 
 # Copy application files
 COPY stig_converter.py .
+COPY markdown_formatter.py .
 COPY xccdf_to_markdown.xsl .
 
 # Create non-root user and set up directories in one layer
