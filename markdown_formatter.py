@@ -67,7 +67,8 @@ class MarkdownFormatter:
                 continue
 
             language, block_end = self._detect_block(lines, i)
-            if language:
+            # A block must consume at least one line, otherwise the loop never advances.
+            if language and block_end > i:
                 block = lines[i:block_end]
                 stripped = '\n'.join(block).strip('\n')
                 if not self._already_fenced(stripped):
