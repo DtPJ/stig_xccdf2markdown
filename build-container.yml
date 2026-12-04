@@ -11,7 +11,6 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
   TEST_PAGES: "13"
   IMAGE_ARCHIVE: ${{ github.workspace }}/artifacts/image.tar
 
