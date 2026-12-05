@@ -130,7 +130,8 @@ _PS_CMDLET_RE = re.compile(
     r'dismount|expand|backup|restore|confirm|debug|trace|push|pop|group|tee|unlock|lock|'
     r'search|submit|publish|limit|step|sync)-[A-Z][A-Za-z0-9]{2,}')
 _PS_OTHER_RE = re.compile(
-    r'^(?:\$[A-Za-z_][\w:.]*\s*(?:=|\.|\|)|\[[A-Za-z][\w.]*\]\s*\$|'
+    r'^(?:\$[A-Za-z_][\w:.]*\s*(?:=|\.|\|)|\[[A-Za-z][\w.]*\]\s*\$|\(\s*\[ADSI\]|'
+    r'\(\s*(?:Get|New|Invoke|Import|Select)-[A-Z]|'
     r'(?i:if|foreach|for|while|try|catch|function|param)\s*[({]|\|\s*[A-Za-z])')
 
 _SQL_START_RE = re.compile(
@@ -186,10 +187,13 @@ _CISCO_CMD_RE = re.compile(
 
 # Registry detection ---------------------------------------------------------
 _REG_START_RE = re.compile(
-    r'^(?:Windows Registry Editor Version|\[HKEY_|\s*Registry Hive:)')
+    r'^(?:Windows Registry Editor Version|\[HKEY_|\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|'
+    r'\s*\*?\s*(?i:Value\s+Name)\s*:)')
 _REG_CONT_RE = re.compile(
-    r'^(?:\s*Registry\s+(?:Hive|Path|Key)\s*:|\s*Value\s+(?:Name|Type|Data)\s*:|\s*Type\s*:|'
-    r'\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|\s*Windows Registry Editor Version)')
+    r'^(?:\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|\s*\*?\s*(?i:Value\s+(?:Name|Type|Data))\s*:|'
+    r'\s*\*?\s*Type\s*:|\s*\*?\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|'
+    r'\s*\*\s*Note\s*:|\s*Windows Registry Editor Version)')
+_CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
 
 # Text-block detection -------------------------------------------------------
 _LIST_RE = re.compile(r'^\s*(?:[-*]\s+\S|Built-in\s)')
@@ -201,8 +205,12 @@ _CERT_RE = re.compile(
 _PERM_RE = re.compile(
     r':\s*\((?:[A-Z]{1,2}|[A-Z]+(?:,[A-Z]+)*)\)|'
     r'^\s*(?:NT AUTHORITY|NT SERVICE|BUILTIN|CREATOR OWNER)\\|'
-    r'^\s*Successfully processed \d+ files|'
+    r'^\s*Successfully processed \d+ files|^\s*S-1-\d+(?:-\d+)+\b|'
     r'^\s*[\w.-]+(?: [\w.-]+){0,5}\s*[-:(]\s*(?:Full [Cc]ontrol|Read(?: &| and)? [Ee]xecute|Modify|Write)\b')
+# ACL tables: "Type - Allow for all", "Principal - Access - Applies to", "Users - Read - This key"
+_ACL_RE = re.compile(
+    r'^\s*(?:(?:Type|Inherited from|Principal|Applies to|Access)\s+-\s+\S[^\n]*|'
+    r'[^-\n]{1,60}?\s-\s[^-\n]{1,80}?\s-\s[^\n]{1,80})$')
 _PATH_START_RE = re.compile(
     r'^\s*(?:[A-Za-z]:\\|\\\\|(?:HKLM|HKCU|HKU)\\|HKEY_[A-Z_]+\\|%[A-Za-z]+%\\|\\(?:Program Files|Windows))')
 _DEF_RE = re.compile(r'^\s*([A-Z][A-Za-z0-9 ()_/.-]{0,50}?):\s+\S')
@@ -225,15 +233,15 @@ _QUOTED_RE = re.compile(r'["\u201c]([^"\u201c\u201d\n]{1,200})["\u201d]')
 _QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
 _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
 _REG_PATH_RE = re.compile(
-    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^\s,;"\'`]*[^\s,;"\'`.)]')
+    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
 _WIN_PATH_RE = re.compile(
     r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)'
     r'(?:[\w.$%@{}#+()-]+(?: [\w.$%@{}#+()-]+){0,3}\\)*'
-    r'(?:[^\s,;"\'`()]*[^\s,;"\'`().:])?')
-_ENV_PATH_RE = re.compile(r'%[A-Za-z]+%\\[^\s,;"\'`]*[^\s,;"\'`.)]')
+    r'(?:[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?')
+_ENV_PATH_RE = re.compile(r'%[A-Za-z]+%\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
 _UNIX_PATH_RE = re.compile(
     r'(?<![\w/`.])/(?:etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt)'
-    r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:])?(?![\w])')
+    r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?(?![\w])')
 _GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
 _CCI_RE = re.compile(r'\bCCI-\d+\b')
 _NAV_RE = re.compile(r'\s+(?:->|\u2192|>>|>)\s+')
@@ -307,6 +315,8 @@ class _Masker:
 class MarkdownFormatter:
     """Formats STIG rule text (Vulnerability Discussion, Fix Text, Check Content)."""
 
+    _body_start = 0     # index in the output list where the open code block's body begins
+
     # ------------------------------------------------------------------ public
 
     def format(self, markdown: str) -> str:
@@ -365,11 +375,17 @@ class MarkdownFormatter:
             if not stripped:
                 # Registry/text listings often have blank lines between entries; keep them in
                 # one block when the next non-blank line still belongs to it.
-                if fence in ('registry', 'text') and self._blank_continues(fence, lines, idx):
+                if fence is not None and self._blank_continues(fence, lines, idx):
                     out.append('')
                     continue
                 fence = self._close(out, fence)
                 out.append('')
+                prev = line
+                continue
+
+            if fence in ('registry', 'text') and _CONNECTOR_RE.match(line) \
+                    and self._blank_continues(fence, lines, idx):
+                out.append(line)        # "Or" / "And" between two alternatives stays in the block
                 prev = line
                 continue
 
@@ -401,6 +417,9 @@ class MarkdownFormatter:
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
+        nav = bool(_NAV_RE.search(t))
+        if nav:
+            t = self._bold_nav_labels(t, mask)
         t = mask.sub(_REG_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
@@ -411,15 +430,31 @@ class MarkdownFormatter:
         t = mask.sub(_GUID_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_CCI_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_EXE_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_GUI_MULTI_RE, lambda m: '**%s**' % m.group(0), t)
+        if nav:
+            t = mask.sub(_GUI_SINGLE_RE, lambda m: '**%s**' % m.group(0), t)
         t = mask.sub(_KEYWORD_RE, lambda m: '`%s`' % m.group(0), t)
         t = _SOFT_KEYWORD_RE.sub(
             lambda m: '%s%s%s' % (m.group(1), m.group(2), mask.put('`%s`' % m.group(3))), t)
         t = mask.sub(_SERVICE_RE, lambda m: '`%s`' % m.group(0), t)
-        t = mask.sub(_GUI_MULTI_RE, lambda m: '**%s**' % m.group(0), t)
-        if _NAV_RE.search(t):
-            t = mask.sub(_GUI_SINGLE_RE, lambda m: '**%s**' % m.group(0), t)
+        if nav:
             t = _NAV_RE.sub(' >> ', t)
         return mask.restore(t)
+
+    @staticmethod
+    def _bold_nav_labels(t: str, mask: '_Masker') -> str:
+        """In "A >> B >> C" the pieces between two arrows can only be menu/policy labels."""
+        parts = _NAV_RE.split(t)
+        seps = _NAV_RE.findall(t)
+        if len(parts) < 3:
+            return t
+        for k in range(1, len(parts) - 1):
+            piece = parts[k]
+            plain = _PH_RE.sub('', piece).strip()
+            if (plain and len(piece.split()) <= 6 and not re.search(r'[.,:;]', piece)
+                    and piece.strip() == piece and _PH_OPEN not in piece):
+                parts[k] = mask.put('**%s**' % piece)
+        return ''.join(p + (seps[k] if k < len(seps) else '') for k, p in enumerate(parts))
 
     # -------------------------------------------------------------- line logic
 
@@ -433,17 +468,37 @@ class MarkdownFormatter:
         lang = self._block_start(lines, idx, line)
         if lang:
             out.append('```' + lang)
+            self._body_start = len(out)
             out.append(line)
             return lang
 
         out.append(self.format_inline(line))
         return None
 
-    @staticmethod
-    def _close(out: List[str], fence: Optional[str]) -> Optional[str]:
+    def _close(self, out: List[str], fence: Optional[str]) -> Optional[str]:
         if fence is not None:
+            if fence in ('powershell', 'shell', 'sql', 'cisco-ios'):
+                self._unquote_body(out, self._body_start)
             out.append('```')
         return None
+
+    @staticmethod
+    def _unquote_body(out: List[str], start: int) -> None:
+        """A command that the source wraps in quote marks ("Get-X ...") is shown without them."""
+        if start >= len(out):
+            return
+        first = out[start].lstrip()
+        tail = out[-1].rstrip()
+        core = tail.rstrip(' .;,')
+        if first[:1] in ('"', '\u201c') and core[-1:] in ('"', '\u201d') \
+                and (start < len(out) - 1 or len(core) >= len(first.rstrip(' .;,')) > 1):
+            indent = out[start][:len(out[start]) - len(out[start].lstrip())]
+            out[start] = indent + first[1:]
+            out[-1] = out[-1].rstrip()
+            core_last = out[-1].rstrip(' .;,')
+            out[-1] = core_last[:-1] if core_last[-1:] in ('"', '\u201d') else out[-1]
+            out[-1] = out[-1].rstrip()
+
 
     def _render_quoted(self, m) -> str:
         inner = m.group(1).strip()
@@ -568,21 +623,25 @@ class MarkdownFormatter:
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
         if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
-                or _CERT_RE.search(line) or _PERM_RE.search(line)):
+                or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)):
             return True
         if _PATH_START_RE.match(line) and (len(line.split()) <= 4 or line.rstrip()[-1] not in '.:?!'
                                            and len(line.split()) <= 6):
             return True     # a line that is just a path (not a sentence that starts with one)
         return self._is_definition(line, lines[idx + 1] if idx + 1 < len(lines) else '')
 
-    def _is_definition(self, line: str, following: str = '') -> bool:
+    def _is_definition(self, line: str, following: str = '', loose: bool = False) -> bool:
         m = _DEF_RE.match(line)
         if not m or ' -eq ' in line or re.match(r'^[A-Za-z]:\\', line.strip()):
             return False
         label = m.group(1).strip()
-        if len(label.split()) > 6 or _DEF_EXCLUDED_LABEL_RE.match(label):
+        if len(label.split()) > 6:
             return False
-        if _DEF_KNOWN_RE.match(label):
+        if _DEF_KNOWN_RE.match(label):          # "Type", "Value", ... beat the prose-starter list
+            return True
+        if _DEF_EXCLUDED_LABEL_RE.match(label):
+            return False
+        if loose:
             return True
         nxt = _DEF_RE.match(following) if following else None
         return bool(nxt and not _DEF_EXCLUDED_LABEL_RE.match(nxt.group(1).strip()))
@@ -591,28 +650,47 @@ class MarkdownFormatter:
 
     def _blank_continues(self, fence: str, lines: List[str], idx: int) -> bool:
         """True if the next non-blank line (after up to 3 blanks) continues the open block."""
-        for j in range(idx + 1, min(idx + 5, len(lines))):
-            if lines[j].strip():
-                return self._continues(fence, lines[j], '')
+        command_fence = fence in ('powershell', 'shell', 'sql', 'cisco-ios')
+        for j in range(idx + 1, min(idx + 8, len(lines))):
+            nxt = lines[j]
+            if not nxt.strip() or (not command_fence and _CONNECTOR_RE.match(nxt)):
+                continue                # skip blanks and lone "Or" / "And" between alternatives
+            if command_fence:           # only another command of the same kind joins the block
+                return not _STEP_RE.match(nxt.strip()) and self._command_type(nxt) == fence
+            return self._continues(fence, nxt, '', after_blank=True)
         return False
 
-    def _continues(self, fence: str, line: str, prev: str) -> bool:
+    def _continues(self, fence: str, line: str, prev: str, after_blank: bool = False) -> bool:
         if _STEP_RE.match(line.strip()):
             return False            # "c. Record the ..." is prose, whatever block is open
         if fence == 'registry':
             return bool(_REG_CONT_RE.match(line))
         if fence == 'text':
-            return self._text_continues(line)
+            return self._text_continues(line, after_blank)
         if fence == 'sql':
             return self._sql_continues(line)
         return self._command_continues(line, prev)
 
-    def _text_continues(self, line: str) -> bool:
+    @staticmethod
+    def _is_acl(line: str) -> bool:
+        s = line.strip()
+        if not _ACL_RE.match(line) or s.endswith('.'):
+            return False
+        return bool(re.match(r'(?:Type|Inherited from|Principal|Applies to|Access)\s+-\s', s)
+                    or not _PROSE_RE.match(s))
+
+    def _text_continues(self, line: str, after_blank: bool = False) -> bool:
         if line[0] in ' \t':
             return True
-        return bool(_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
-                    or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
-                    or self._is_definition(line))
+        if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
+                or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
+                or self._is_acl(line) or self._is_definition(line, loose=True)):
+            return True
+        # A short unfinished line directly under a listing is another entry ("Local administrator
+        # account(s)"), but never after a blank line, where it is more likely a new paragraph.
+        s = line.strip()
+        return (not after_blank and len(s.split()) <= 8 and not s.endswith(('.', ':', '?', '!'))
+                and not _PROSE_RE.match(s) and not _STEP_RE.match(s))
 
     @staticmethod
     def _sql_continues(line: str) -> bool:
