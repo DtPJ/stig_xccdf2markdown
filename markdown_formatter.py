@@ -1,28 +1,274 @@
-import re
-from typing import Iterable, List, Optional, Tuple
+"""Post-processor that turns the raw XSLT output for a STIG into tidy Markdown.
 
+It is a Python port of the ``format-stig`` awk script and works one line at a time:
+
+* Block formatting - commands, SQL, registry data, certificate/permission listings and
+  key/value listings are wrapped in fenced code blocks with a language tag.
+* Inline formatting - registry paths, executables, GUIDs, file paths, registry value types and
+  services become `code`; GUI labels and tool names become **bold**; navigation arrows become ``>>``.
+
+Only the Vulnerability Discussion, Fix Text and Check Content sections of each rule are touched.
+Front matter, metadata, the CCI list and every other part of the document pass through unchanged.
+
+Every loop iteration consumes exactly one input line, so the formatter cannot loop forever.
+The word lists below are meant to be edited - add your own services, GUI labels, tools, etc.
+"""
+import re
+from typing import List, Optional, Tuple
+
+# ---------------------------------------------------------------------------
+# Tunable word lists
+# ---------------------------------------------------------------------------
+
+# Always rendered as `code`
+KEYWORDS = [
+    "InProc", "UseCookies", "REG_DWORD", "REG_SZ", "REG_MULTI_SZ", "REG_EXPAND_SZ", "REG_BINARY",
+    "REG_QWORD", "HKEY_LOCAL_MACHINE", "HKLM", "HKEY_CURRENT_USER", "HKCU", "HKEY_USERS",
+    "HKEY_USER", "HKEY_CLASSES_ROOT", "%SystemRoot%", "%ProgramFiles%", "%ProgramData%",
+    "%USERPROFILE%", "0x23C00", "AllowPopups", "BlockPopups", "NetworkPredictionNever",
+]
+
+# Rendered as `code` only after "to", "is", "as", "=" or ":" (they are ordinary words otherwise)
+SOFT_KEYWORDS = ["true", "false", "Enabled", "Disabled", "Not Configured"]
+
+SERVICES = [
+    "LanManWorkstation", "LanmanServer", "TermService", "NTLM", "Kerberos", "sshd", "crond",
+    "rsyslogd", "auditd", "MSSQLSERVER", "SQLServerAgent", "SQLBrowser", "oracle", "tnslsnr",
+    "listener", "pmon", "smon", "vmware-vpostgres", "sts", "vsphere-ui", "cap-lighttpd",
+    "Kerberos Key Distribution Center",
+]
+
+# Rendered as **bold**. Single-word labels are generic ("Security", "System", ...), so they are
+# only bolded on lines that contain a navigation arrow (e.g. "Computer Configuration >> Policies").
+GUI_LABELS = [
+    "Security", "Network Firewall", "Policies", "Event Logs", "Options", "VLANs", "DNS", "Delivery",
+    "Profiles", "Keys", "IPsec", "Internet Explorer", "Internet Options", "Advanced",
+    "Security Page", "Administrative Templates", "Windows Components", "IIS Manager", "Logging",
+    "Configuration Editor", "Objects", "Security Profiles", "Antivirus", "Device", "Setup",
+    "Management", "Certificate Management", "Network", "User Identification",
+    "SQL Server Configuration Manager", "Database Engine", "System", "Connections", "Sites",
+    "Request Filtering", "ISAPI and CGI Restrictions", "Computer Configuration",
+    "User Configuration", "BitLocker Drive Encryption", "Operating System Drives",
+    "Local Computer Policy", "Windows Settings", "Security Settings", "Local Policies",
+    "Account Policies", "Password Policy", "Account Lockout Policy", "User Rights Assignment",
+    "Advanced Audit Policy Configuration", "System Audit Policies", "Account Logon", "Properties",
+    "Members", "Account", "Delegation", "Builtin", "Management Service", "Indexing Service",
+    "SSL Settings", "Handler Mappings", "Bindings", ".NET Compilation", "Application Pools",
+    "Advanced Settings", "Process Model", "Recycling", "Rapid Fail Protection", "Device Guard",
+    "Windows Defender Firewall with Advanced Security",
+    "Microsoft Defender Firewall with Advanced Security", "Windows Defender Firewall Properties",
+    "Domain Profile", "Private Profile", "Public Profile", "Microsoft Defender Antivirus",
+    "Microsoft Defender Exploit Guard", "Attack Surface Reduction", "Network Inspection System",
+    "MAPS", "GNOME", "GDM", "System Tools", "Local Users and Groups", "Disk Management",
+    "Shared Folders", "MIME Types", "File Name Extensions", "Cookie Settings", "Machine Key",
+    "Directory Browsing", ".NET Authorization Rules",
+]
+
+# Rendered as **bold**
+TOOLS = [
+    "Active Directory Users and Computers", "ADSI Edit", "MMC", "Schema Management Console",
+    "Oracle Enterprise Manager", "SQL Server Management Studio",
+    "Active Directory Administrative Center", "Server Manager", "Computer Management",
+    "Registry Editor", "Explorer", "Windows Registry Editor", "Task Scheduler",
+    "Credential Manager",
+]
+
+# Executables / console snap-ins that are always rendered as `code` when seen in prose
+EXECUTABLES = [
+    "ntdsutil.exe", "gpedit.msc", "gpupdate.exe", "services.msc", "certlm.msc", "wf.msc",
+    "caspol.exe", "Mscorlib.dll", "dsa.msc", "domain.msc", "dssite.msc", "regedit", "secpol.msc",
+    "lusrmgr.msc", "winver.exe", "compmgmt.msc", "eventvwr.msc", "certmgr.msc", "diskmgmt.msc",
+    "icacls", "netsh", "bcdedit", "sqlcmd", "psql", "sqlplus", "auditpol", "setspn", "netdom",
+    "repadmin", "dcdiag", "ntdsutil",
+]
+
+# Words that begin a prose sentence rather than a command.
+PROSE_STARTERS = (
+    "a value of|add|check|configure|ensure|example|for|if|in|note|open|review|set|the|this|under|"
+    "use|verify|warning|when|run|enter|type|execute|navigate|from|on|to|and|or|but|as|an|any|all|"
+    "each|there|these|those|it|they|you|your|do|does|not|only|then|once|after|before|while|where|"
+    "which|that|without|at|by|per|please|important|caution|result|results|finding|ask|"
+    "obtain|determine|identify|locate|document|confirm|click|choose|expand|double-click|"
+    "right-click|press|go|log|sign|start|stop|restart|apply|remove|disable|enable|edit|change"
+)
+
+MAX_INLINE_LEN = 4000          # lines longer than this are left untouched (safety valve)
+
+# ---------------------------------------------------------------------------
+# Compiled patterns
+# ---------------------------------------------------------------------------
 
 _FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
-_HEADING_RE = re.compile(r'^#{1,6}(?:\s|$)')
+_HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
+_BLANK_RUN_RE = re.compile(r'\n{3,}')
 
-_POWERSHELL_RE = re.compile(
-    r'(?i)(?:^|\s)(?:powershell(?:\.exe)?|pwsh|\b(?:get|set|add|remove|new|install|test|uninstall)-[a-z][a-z0-9-]*\b|\$[a-z_][a-z0-9_]*)'
-)
-_SQL_RE = re.compile(r'(?i)\b(?:select|insert|update|delete|create|alter|drop|exec(?:ute)?|with|from|where|join|grant|revoke)\b')
-_SHELL_RE = re.compile(
-    r'(?i)(?:^\s*(?:sudo\s+)?(?:grep|awk|sed|semanage|icacls|netsh|netdom|net\s|find|chmod|chown|ls|cd|cat|cp|mv|rm|mkdir|systemctl|dnf|yum|apt(?:-get)?|ps|kill|firewalld-cmd)\b|^\s*[/\\][^\s]+\.[a-z]+|^\s*[a-z]:\\)',
-)
-_CISCO_RE = re.compile(r'(?i)^\s*(?:[a-z0-9_.-]+(?:\([a-z0-9_.-]+\))?[>#]|(?:configure\s+(?:terminal|t)|enable|show\s|interface\s|router\s|line\s|ip\s|no\s))')
-_REGISTRY_RE = re.compile(r'(?i)^\s*(?:windows registry editor version|hkey_(?:local_machine|current_user|classes_root|users|current_config)|\[[^\]]*\\[^\]]*\])')
+_CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
 
-_INSTRUCTION_RE = re.compile(
-    r'(?i)\b(?:run|use|execute|enter|type|issue|perform|verify|configure|open)\b.{0,30}(?:command|below|following|prompt|console)|'
-    r'\b(?:from the command line|at the command prompt|in a command prompt|in a powershell prompt)\b'
-)
+_PROSE_RE = re.compile(r'(?i)^(?:%s):?\s' % PROSE_STARTERS)
+
+# Command detection ----------------------------------------------------------
+_PS_PROMPT_RE = re.compile(r'^PS\s+[A-Za-z]:\\[^>]*>')
+_PS_CMDLET_RE = re.compile(
+    r'^(?i:get|set|new|remove|invoke|start|stop|enable|disable|import|export|connect|disconnect|'
+    r'add|install|uninstall|update|convert|measure|select|where|foreach|out|write|read|join|'
+    r'split|format|sort|test|clear|restart|register|unregister|grant|revoke|find|resolve|show|'
+    r'wait|compare|copy|move|rename|reset|save|send|suspend|resume|block|unblock|mount|'
+    r'dismount|expand|backup|restore|confirm|debug|trace|push|pop|group|tee|unlock|lock|'
+    r'search|submit|publish|limit|step|sync)-[A-Z][A-Za-z0-9]{2,}')
+_PS_OTHER_RE = re.compile(
+    r'^(?:\$[A-Za-z_][\w:.]*\s*(?:=|\.|\|)|\[[A-Za-z][\w.]*\]\s*\$|'
+    r'(?i:if|foreach|for|while|try|catch|function|param)\s*[({]|\|\s*[A-Za-z])')
+
+_SQL_START_RE = re.compile(
+    r'^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|EXEC|EXECUTE|USE|SHOW|'
+    r'DESCRIBE|DECLARE|BEGIN|COMMIT|ROLLBACK|TRUNCATE|MERGE|WITH|SET|GO)\b')
+_SQL_LOWER_RE = re.compile(
+    r'(?i)^(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|use)\b.*;\s*$')
+_SQL_CONT_RE = re.compile(
+    r'^(?:FROM|WHERE|JOIN|ON|AND|OR|ORDER|GROUP|HAVING|UNION|VALUES|INTO|AS|LEFT|RIGHT|INNER|'
+    r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^[(),;]|^--|^/\*')
+
+_SHELL_PROMPT_RE = re.compile(r'^(?:\$\s+\S|#\s+\S|[A-Za-z]:\\[^>\s]*>\s*\S)')
+
+# Command names that are unambiguous enough to count as a command
+_CMD_STRONG = (
+    "net|net1|netsh|caspol\\.exe|findstr|tasklist|dcdiag|repadmin|netdom|sqlcmd|bcp|osql|setspn|"
+    "grep|egrep|fgrep|zgrep|systemctl|auditctl|auditpol|augenrules|esxcli|dsquery|w32tm|tmsh|"
+    "bcdedit|icacls|wmic|psql|sqlplus|gpresult|secedit|wevtutil|certutil|ipconfig|nslookup|rpm|"
+    "yum|dnf|apt|apt-get|dpkg|sysctl|getenforce|sestatus|semanage|chage|useradd|usermod|chmod|"
+    "chown|lsattr|getfacl|openssl|firewall-cmd|iptables|nft|ufw|netstat|lsmod|modprobe|uname|"
+    "lastlog|journalctl|timedatectl|chronyc|ntpq|crontab|authselect|authconfig|fips-mode-setup|"
+    "update-crypto-policies|dconf|gsettings|dmesg|lsblk|blkid|mkfs|tune2fs|xfs_info|"
+    "faillock|pam_tally2|groupadd|ldd|cscript|wscript|msiexec|dism|sfc|bitsadmin|fsutil|cipher|"
+    "takeown|robocopy|xcopy|schtasks|qwinsta|klist|ktpass|nltest|dnscmd|gpupdate|kinit|"
+    "ausearch|aureport|rsyslogd|visudo|passwd|ssh-keygen|sshd|chcon|restorecon|setsebool|"
+    "getsebool|mokutil|fdisk|parted|vgs|lvs|pvs|ldapsearch|snmpwalk|dig|nmap|tcpdump|cat|ls|"
+    "ps|df|rm|cp|mv|mkdir|echo|vim|nano|reg|sc|cmd|dir")
+_CMD_STRONG_RE = re.compile(r'(?i)^(?:sudo\s+)?(?:%s)(?=\s|$)' % _CMD_STRONG)
+_STANDALONE = {
+    "getenforce", "sestatus", "uname", "lsmod", "ipconfig", "tasklist", "netstat", "dcdiag",
+    "repadmin", "gpresult", "klist", "dmesg", "lsblk", "blkid", "fips-mode-setup", "authselect",
+    "timedatectl", "chronyc", "journalctl", "getsebool", "gpupdate",
+}
+_WINDOWS_TOOLS = {
+    "net", "netsh", "auditpol", "icacls", "dcdiag", "repadmin", "netdom", "setspn", "sqlcmd",
+    "findstr", "tasklist", "wmic", "bcdedit", "gpresult", "secedit", "certutil", "reg", "sc",
+    "schtasks", "wevtutil", "fsutil", "cipher", "klist", "nltest", "dism", "sfc",
+}
+# Everyday English words that are also commands: only a command if they carry flags/paths/pipes
+_CMD_WEAK = (
+    "find|list|modify|stat|cut|sort|uniq|head|tail|mount|id|who|last|which|whereis|type|file|"
+    "service|query|command|date|time|ver|at|awk|sed|ss|su|kill|touch|users|groups|more|less|"
+    "uptime|whoami|hostname|env|export|source|exec|test|tr|wc|xargs|tee|diff|ln")
+_CMD_WEAK_RE = re.compile(r'^(?:sudo\s+)?(?:%s)\s' % _CMD_WEAK)
+_CMD_ARGS_RE = re.compile(r'(?:^|\s)(?:-{1,2}[A-Za-z]|/[A-Za-z?]|\||>|<|\./|\S+/\S+|\S*=\S*)')
+
+_CISCO_PROMPT_RE = re.compile(r'^[A-Za-z0-9._@-]+(?:\([a-z0-9._-]+\))?[>#]\s*[a-z]')
+_CISCO_CMD_RE = re.compile(
+    r'^(?:show|configure terminal|conf t|interface|ip|ipv6|no|router|class-map|policy-map|'
+    r'access-list|line|snmp-server|aaa|logging|ntp|crypto|service|enable|permit|deny|username|'
+    r'banner|hostname|control-plane|vrf|spanning-tree|switchport|vlan|match|set|police|'
+    r'transport|exec-timeout|login|password|key chain|tacacs|radius|http|clock|boot|end|exit)\s')
+
+# Registry detection ---------------------------------------------------------
+_REG_START_RE = re.compile(
+    r'^(?:Windows Registry Editor Version|\[HKEY_|\s*Registry Hive:)')
+_REG_CONT_RE = re.compile(
+    r'^(?:\s*Registry\s+(?:Hive|Path|Key)\s*:|\s*Value\s+(?:Name|Type|Data)\s*:|\s*Type\s*:|'
+    r'\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|\s*Windows Registry Editor Version)')
+
+# Text-block detection -------------------------------------------------------
+_LIST_RE = re.compile(r'^\s*(?:[-*]\s+\S|Built-in\s)')
+_EVENT_RE = re.compile(r'\(Subcategory:\s|^\s*\d{4}\s+-\s+\S')
+_SAMPLE_RE = re.compile(r'Copyright \(c\) Microsoft Corporation|Microsoft \(R\)')
+_CERT_RE = re.compile(
+    r'^\s*(?:Subject|Issuer|Thumbprint|NotAfter|NotBefore|Serial Number|Not Before|Not After)\s*:|'
+    r'(?:BEGIN|END) CERTIFICATE')
+_PERM_RE = re.compile(
+    r':\s*\((?:[A-Z]{1,2}|[A-Z]+(?:,[A-Z]+)*)\)|'
+    r'^\s*(?:NT AUTHORITY|NT SERVICE|BUILTIN|CREATOR OWNER)\\|'
+    r'^\s*Successfully processed \d+ files|'
+    r'^\s*[\w.-]+(?: [\w.-]+){0,5}\s*[-:(]\s*(?:Full [Cc]ontrol|Read(?: &| and)? [Ee]xecute|Modify|Write)\b')
+_PATH_START_RE = re.compile(
+    r'^\s*(?:[A-Za-z]:\\|\\\\|(?:HKLM|HKCU|HKU)\\|HKEY_[A-Z_]+\\|%[A-Za-z]+%\\|\\(?:Program Files|Windows))')
+_DEF_RE = re.compile(r'^\s*([A-Z][A-Za-z0-9 ()_/.-]{0,50}?):\s+\S')
+_DEF_KNOWN_RE = re.compile(
+    r'(?i)^(?:registry (?:hive|path|key)|value (?:name|type|data)|type|value|setting|policy path|'
+    r'subject|issuer|thumbprint|serial number|not before|not after|notafter|owner|group|path|'
+    r'permissions|mode|status|state|start ?type|startup type|service name|display name|account|'
+    r'name|version|command line)$')
+_DEF_EXCLUDED_LABEL_RE = re.compile(
+    r'(?i)^(?:%s|note|warning|example|examples|important|caution|tip|fix|finding|verify|result)\b'
+    % PROSE_STARTERS)
+
+# Inline patterns --------------------------------------------------------------
+_PH_OPEN, _PH_CLOSE = '\ue000', '\ue001'
+_PH_RE = re.compile('%s(\\d+)%s' % (_PH_OPEN, _PH_CLOSE))
+
+_EXISTING_SPANS_RE = re.compile(
+    r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|https?://[^\s)>\]]+')
+_QUOTED_RE = re.compile(r'["\u201c]([^"\u201c\u201d\n]{1,200})["\u201d]')
+_QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
+_QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
+_REG_PATH_RE = re.compile(
+    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^\s,;"\'`]*[^\s,;"\'`.)]')
+_WIN_PATH_RE = re.compile(
+    r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)(?:[^\s,;"\'`()]*[^\s,;"\'`().:])?')
+_ENV_PATH_RE = re.compile(r'%[A-Za-z]+%\\[^\s,;"\'`]*[^\s,;"\'`.)]')
+_UNIX_PATH_RE = re.compile(
+    r'(?<![\w/`.])/(?:etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt)'
+    r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:])?(?![\w])')
+_GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
+_CCI_RE = re.compile(r'\bCCI-\d+\b')
+_NAV_RE = re.compile(r'\s+(?:->|\u2192|>>|>)\s+')
+
+
+def _alternation(names: List[str]) -> str:
+    return '|'.join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
+
+
+def _word_regex(names: List[str]):
+    return re.compile(r'(?<![\w`*])(?:%s)(?![\w`*])' % _alternation(names))
+
+
+_EXE_RE = re.compile(r'(?<![\w`*.-])(?:%s)(?![\w`*-]|\.\w)' % _alternation(EXECUTABLES))
+_KEYWORD_RE = _word_regex(KEYWORDS)
+_SOFT_KEYWORD_RE = re.compile(
+    r'(?<![\w`*])(to|is|as|=|:)(\s+)(%s)(?![\w`*])' % _alternation(SOFT_KEYWORDS))
+_SERVICE_RE = _word_regex(SERVICES)
+_GUI_MULTI = [g for g in GUI_LABELS if ' ' in g or g.startswith('.')]
+_GUI_SINGLE = [g for g in GUI_LABELS if g not in _GUI_MULTI]
+_GUI_MULTI_RE = _word_regex(_GUI_MULTI + TOOLS)
+_GUI_SINGLE_RE = re.compile(
+    r'(?<![\w`*])(?:{a})(?:\s+(?:{a}))*(?![\w`*])'.format(a=_alternation(_GUI_SINGLE)))
+
+
+class _Masker:
+    """Swaps finished spans for placeholders so later rules cannot touch them."""
+
+    def __init__(self) -> None:
+        self.items: List[str] = []
+
+    def put(self, text: str) -> str:
+        self.items.append(text)
+        return '%s%d%s' % (_PH_OPEN, len(self.items) - 1, _PH_CLOSE)
+
+    def sub(self, pattern, render, text: str) -> str:
+        return pattern.sub(lambda m: self.put(render(m)), text)
+
+    def restore(self, text: str) -> str:
+        # Placeholders may contain earlier placeholders; unwrap until none remain.
+        for _ in range(10):
+            if _PH_OPEN not in text:
+                break
+            text = _PH_RE.sub(lambda m: self.items[int(m.group(1))], text)
+        return text
 
 
 class MarkdownFormatter:
-    """Protect front matter and existing Markdown, then format STIG text heuristically."""
+    """Formats STIG rule text (Vulnerability Discussion, Fix Text, Check Content)."""
+
+    # ------------------------------------------------------------------ public
 
     def format(self, markdown: str) -> str:
         front_matter, body = self._split_front_matter(markdown)
@@ -30,172 +276,311 @@ class MarkdownFormatter:
 
     def format_body(self, body: str) -> str:
         lines = body.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-        output: List[str] = []
-        i = 0
-        fence_char: Optional[str] = None
-        fence_len = 0
+        out: List[str] = []
+        active = False                      # inside a content section
+        fence: Optional[str] = None         # language of the code block we opened
+        src_fence: Optional[Tuple[str, int]] = None   # fence that already existed in the source
+        prev = ''
 
-        while i < len(lines):
-            line = lines[i]
-
-            if fence_char is not None:
-                output.append(line)
-                if re.match(r'^' + re.escape(fence_char) + '{' + str(fence_len) + r',}\s*$', line):
-                    fence_char = None
-                    fence_len = 0
-                i += 1
+        for idx, line in enumerate(lines):
+            # Fences already present in the source are copied through untouched.
+            if src_fence is not None:
+                out.append(line)
+                s = line.strip()
+                m = _FENCE_RE.match(s)
+                if m and s == m.group(1) and m.group(1)[0] == src_fence[0] \
+                        and len(m.group(1)) >= src_fence[1]:
+                    src_fence = None
                 continue
 
-            m = _FENCE_RE.match(line)
-            if m:
-                run = re.match(r'(`+|~+)', line.strip())
-                if run:
-                    fence_char = run.group(1)[0]
-                    fence_len = len(run.group(1))
-                output.append(line)
-                i += 1
-                continue
+            stripped = line.strip()
 
-            if _HEADING_RE.match(line):
-                output.append(line)
-                i += 1
-                continue
-
-            if self._is_plain_line(line):
-                output.append(self.format_inline(line))
-                i += 1
-                continue
-
-            language, block_end = self._detect_block(lines, i)
-            # A block must consume at least one line, otherwise the loop never advances.
-            if language and block_end > i:
-                block = lines[i:block_end]
-                stripped = '\n'.join(block).strip('\n')
-                if not self._already_fenced(stripped):
-                    fence = '`' * max(3, self._longest_backtick_run(block) + 1)
-                    output.append(f'{fence}{language}')
-                    output.extend(block)
-                    output.append(fence)
+            heading = _HEADING_RE.match(line)
+            if heading and active and len(heading.group(1)) < 3 \
+                    and not heading.group(2).startswith('Group:'):
+                heading = None      # '# command' in rule text is a root shell prompt
+            if heading or stripped == '---':
+                fence = self._close(out, fence)
+                if heading:
+                    active = (len(heading.group(1)) == 4
+                              and heading.group(2).strip().lower() in _CONTENT_SECTIONS)
                 else:
-                    output.extend(block)
-                i = block_end
+                    active = False
+                out.append(line)
+                prev = line
                 continue
 
-            output.append(self.format_inline(line))
-            i += 1
+            m = _FENCE_RE.match(stripped)
+            if m:
+                fence = self._close(out, fence)
+                src_fence = (m.group(1)[0], len(m.group(1)))
+                out.append(line)
+                prev = line
+                continue
 
-        formatted = '\n'.join(output)
-        return re.sub(r'\n{3,}', '\n\n', formatted)
+            if not active:
+                out.append(line)
+                prev = line
+                continue
+
+            if not stripped:
+                fence = self._close(out, fence)
+                out.append('')
+                prev = line
+                continue
+
+            if fence is not None:
+                if self._continues(fence, line, prev):
+                    out.append(line)
+                    prev = line
+                    continue
+                fence = self._close(out, fence)
+
+            line = line.replace('\u2026', '...')
+            fence = self._process_line(lines, idx, line, out)
+            prev = line
+
+        self._close(out, fence)
+        return _BLANK_RUN_RE.sub('\n\n', '\n'.join(out))
 
     def format_inline(self, line: str) -> str:
-        if not line or _HEADING_RE.match(line) or _FENCE_RE.match(line):
+        if not line.strip() or len(line) > MAX_INLINE_LEN:
+            return line
+        stripped = line.lstrip()
+        if (_HEADING_RE.match(line) or _FENCE_RE.match(stripped) or stripped.startswith(('>', '|'))
+                or re.match(r'^\[[^\]]+\]:', stripped)):
             return line
 
-        # Avoid list metadata and Markdown constructs while making prose identifiers legible.
-        stripped = line.strip()
-        if stripped.startswith(('- ', '* ', '> ')) or re.match(r'^\[[^\]]+\]:', stripped):
-            return line
+        mask = _Masker()
+        t = line
+        t = mask.sub(_EXISTING_SPANS_RE, lambda m: m.group(0), t)
+        t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
+        t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
+        t = mask.sub(_QUOTED_RE, self._render_quoted, t)
+        t = mask.sub(_REG_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_GUID_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_CCI_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_EXE_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_KEYWORD_RE, lambda m: '`%s`' % m.group(0), t)
+        t = _SOFT_KEYWORD_RE.sub(
+            lambda m: '%s%s%s' % (m.group(1), m.group(2), mask.put('`%s`' % m.group(3))), t)
+        t = mask.sub(_SERVICE_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_GUI_MULTI_RE, lambda m: '**%s**' % m.group(0), t)
+        if _NAV_RE.search(t):
+            t = mask.sub(_GUI_SINGLE_RE, lambda m: '**%s**' % m.group(0), t)
+            t = _NAV_RE.sub(' >> ', t)
+        return mask.restore(t)
 
-        result = line
-        result = re.sub(r'(["\'])([A-Za-z]:\\[^"\']+|\\\\[^"\']+)(["\'])', r'`\2`', result)
-        result = re.sub(r'\b(CCI-(?:[0-9]+))\b', r'`\1`', result)
-        return result
+    # -------------------------------------------------------------- line logic
 
-    def _detect_block(self, lines: List[str], i: int) -> Tuple[Optional[str], int]:
-        line = lines[i].strip()
-        if not line:
-            return None, i
+    def _process_line(self, lines: List[str], idx: int, line: str, out: List[str]) -> Optional[str]:
+        """Handle one unfenced, non-blank line. Returns the fence language if one was opened."""
+        inline = self._inline_command(line)
+        if inline is not None:
+            out.append(inline)
+            return None
 
-        if _REGISTRY_RE.match(line):
-            end = i + 1
-            while end < len(lines) and lines[end].strip() and not _HEADING_RE.match(lines[end].strip()):
-                end += 1
-            return 'registry', end
+        lang = self._block_start(lines, idx, line)
+        if lang:
+            out.append('```' + lang)
+            out.append(line)
+            return lang
 
-        if _POWERSHELL_RE.match(line):
-            end = i + 1
-            while end < len(lines):
-                candidate = lines[end].strip()
-                if not candidate:
-                    break
-                if _HEADING_RE.match(candidate) or _FENCE_RE.match(candidate):
-                    break
-                if not (_POWERSHELL_RE.match(candidate) or re.match(r'(?i)^(?:where|for|foreach|if|else|try|catch|finally|param|function)\b', candidate)):
-                    break
-                end += 1
-            return 'powershell', end
-
-        if _SQL_RE.search(line) and not _INSTRUCTION_RE.search(line) and not line.endswith('.'):
-            end = i
-            while end < len(lines):
-                candidate = lines[end].strip()
-                if not candidate:
-                    break
-                if _HEADING_RE.match(candidate) or _FENCE_RE.match(candidate):
-                    break
-                if not (_SQL_RE.search(candidate) or re.match(r'(?i)^\s*(?:GO|--|\(|\)|,|;)', candidate) or ' ' in candidate):
-                    break
-                end += 1
-                if re.match(r'(?i)^\s*GO\s*$', candidate):
-                    break
-            return 'sql', end
-
-        if _CISCO_RE.match(line):
-            end = i + 1
-            while end < len(lines):
-                candidate = lines[end].strip()
-                if not candidate:
-                    break
-                if _HEADING_RE.match(candidate) or _FENCE_RE.match(candidate):
-                    break
-                if not _CISCO_RE.match(candidate):
-                    break
-                end += 1
-            return 'cisco-ios', end
-
-        if _SHELL_RE.match(line) and not _INSTRUCTION_RE.search(line):
-            end = i + 1
-            while end < len(lines):
-                candidate = lines[end].strip()
-                if not candidate:
-                    break
-                if _HEADING_RE.match(candidate) or _FENCE_RE.match(candidate):
-                    break
-                if not (_SHELL_RE.match(candidate) or re.match(r'^\s*(?:[A-Za-z][^:]*:|\S+\\+\S+|\s*$)', candidate)):
-                    break
-                end += 1
-            return 'shell', end
-
-        # Permission, certificate, definition, and key/value blocks.
-        if self._is_structured_block(lines, i):
-            end = i + 1
-            while end < len(lines):
-                candidate = lines[end].strip()
-                if not candidate:
-                    break
-                if _HEADING_RE.match(candidate) or _FENCE_RE.match(candidate):
-                    break
-                if not (':' in candidate or '=' in candidate or re.match(r'(?i)^\S+(?:\s+\S+){1,}', candidate)):
-                    break
-                end += 1
-            return 'text', end
-
-        return None, i
+        out.append(self.format_inline(line))
+        return None
 
     @staticmethod
-    def _is_plain_line(line: str) -> bool:
-        """Lines that are Markdown metadata or labels, never code."""
-        stripped = line.strip()
-        return bool(stripped.startswith('**') or re.match(r'^CAT\s+I{1,3}$', stripped))
+    def _close(out: List[str], fence: Optional[str]) -> Optional[str]:
+        if fence is not None:
+            out.append('```')
+        return None
 
-    def _is_structured_block(self, lines: List[str], i: int) -> bool:
-        sample = [line.strip() for line in lines[i:min(i + 8, len(lines))] if line.strip()]
-        if len(sample) < 2:
+    def _render_quoted(self, m) -> str:
+        inner = m.group(1).strip()
+        if not inner or '`' in inner or _PH_OPEN in inner:
+            return m.group(0)
+        if self._command_type(inner):
+            return '`%s`' % inner
+        return '**%s**' % inner
+
+    # --------------------------------------------------------- inline commands
+
+    _TRIGGER_RE = re.compile(
+        r'(?i)\b(?:run|enter|type|execute|issue|use)\s+(?:the\s+)?(?:following\s+)?'
+        r'(?:command|commands|cmdlet|query|statement)s?\s*(?:below)?\s*[:\-]?\s+(?=\S)')
+    _VERB_RE = re.compile(r'(?i)^(\s*)(Enter|Run|Type|Execute)\s+(?=\S)')
+    _TAIL_PROSE_RE = re.compile(
+        r'(?<![-\w])(?:and then|then|verify|check|if|otherwise|ensure|this)(?![-\w])', re.I)
+
+    def _inline_command(self, line: str) -> Optional[str]:
+        """'Run the following command: Foo' / 'Run "Foo".' -> intro followed by `Foo`."""
+        m = self._TRIGGER_RE.search(line)
+        if m:
+            intro = line[:m.end()].rstrip()
+            parsed = self._extract_command(line[m.end():])
+            if parsed:
+                cmd, tail = parsed
+                return '%s `%s`%s' % (self.format_inline(intro), cmd, tail)
+        m = self._VERB_RE.match(line)
+        if m:
+            parsed = self._extract_command(line[m.end():])
+            if parsed:
+                cmd, tail = parsed
+                return '%s%s `%s`%s' % (m.group(1).lstrip(), m.group(2), cmd, tail or '.')
+        return None
+
+    def _extract_command(self, rest: str) -> Optional[Tuple[str, str]]:
+        rest = rest.strip()
+        if not rest or '`' in rest:
+            return None
+        if rest[0] in '"\u201c\'\u2018':
+            close = {'"': '"', '\u201c': '\u201d', "'": "'", '\u2018': '\u2019'}[rest[0]]
+            end = rest.find(close, 1)
+            last = rest.rfind(close)
+            # Nested quotes ("sqlcmd -Q "SELECT 1""): use the last quote if only punctuation follows.
+            if last > end and len(rest[last + 1:].strip('.,;:!?) ')) == 0:
+                end = last
+            if end > 1:
+                cmd = rest[1:end].strip()
+                tail = rest[end + 1:]
+                if cmd and self._command_type(cmd):
+                    return cmd, (self.format_inline(tail) if tail.strip() else tail)
+            return None
+        cmd = rest.rstrip('.;:!?, ')
+        tail = rest[len(cmd):].strip()
+        if cmd and len(cmd.split()) <= 14 and not self._TAIL_PROSE_RE.search(cmd) \
+                and self._command_type(cmd):
+            return cmd, tail
+        return None
+
+    # ---------------------------------------------------------- command typing
+
+    @staticmethod
+    def _looks_like_sentence(s: str) -> bool:
+        words = s.split()
+        if not words or not s[0].isupper() or _PS_CMDLET_RE.match(s):
             return False
-        certificate = sum(bool(re.search(r'(?i)^(?:subject|issuer|serial number|thumbprint|not before|not after|signature algorithm)\s*:?', line)) for line in sample)
-        icacls = sum(bool(re.search(r'(?i)(?:successfully processed|access|allowed|denied|inherit|(?:OI|CI|IO|N2|NP|F|M|RX|W)\))', line)) for line in sample)
-        key_values = sum(bool(re.search(r'^[^\n]{1,60}:\s*\S+', line)) for line in sample)
-        return certificate >= 2 or icacls >= 2 or key_values >= 2
+        end = s.rstrip()[-1]
+        return len(words) >= 5 or (len(words) >= 3 and end in '.:?!')
+
+    def _command_type(self, line: str) -> Optional[str]:
+        """Return 'powershell', 'sql', 'shell', 'cisco-ios' or None for a single line."""
+        s = line.strip().lstrip('"\u201c\u201d\u2018\'')
+        if not s or len(s) > 2000:
+            return None
+        if _PS_PROMPT_RE.match(s):
+            return 'powershell'
+        if s.startswith('SQL>'):
+            return 'sql'
+        if _CISCO_PROMPT_RE.match(s):
+            return 'cisco-ios'
+        if _SHELL_PROMPT_RE.match(s):
+            return 'shell'
+        if _PS_CMDLET_RE.match(s):
+            return 'powershell'
+        if _SQL_START_RE.match(s) and (s == 'GO' or s.rstrip().endswith(';') or len(s.split()) >= 2):
+            return 'sql'
+        if _PROSE_RE.match(s):
+            return None
+        if _SQL_LOWER_RE.match(s):
+            return 'sql'
+        if _PS_OTHER_RE.match(s):
+            return 'powershell'
+        if _CMD_STRONG_RE.match(s):
+            toks = s.split()
+            word = (toks[1] if toks[0].lower() == 'sudo' and len(toks) > 1 else toks[0]).lower()
+            if len(toks) == 1 or (toks[0].lower() == 'sudo' and len(toks) == 2):
+                return 'shell' if word in _STANDALONE else None
+            if s[0].isupper() and word not in _WINDOWS_TOOLS:
+                return None
+            if self._looks_like_sentence(s) and not _CMD_ARGS_RE.search(s):
+                return None
+            return 'shell'
+        if self._looks_like_sentence(s):
+            return None
+        if _CMD_WEAK_RE.match(s) and s[0].islower() and _CMD_ARGS_RE.search(s):
+            return 'shell'
+        if s[0].islower() and _CISCO_CMD_RE.match(s) and len(s.split()) >= 2:
+            return 'cisco-ios'
+        return None
+
+    # ----------------------------------------------------------- block starts
+
+    def _block_start(self, lines: List[str], idx: int, line: str) -> Optional[str]:
+        if _REG_START_RE.match(line):
+            return 'registry'
+        lang = self._command_type(line)
+        if lang:
+            return lang
+        if self._text_start(lines, idx, line):
+            return 'text'
+        return None
+
+    def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
+        if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
+                or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)):
+            return True
+        return self._is_definition(line, lines[idx + 1] if idx + 1 < len(lines) else '')
+
+    def _is_definition(self, line: str, following: str = '') -> bool:
+        m = _DEF_RE.match(line)
+        if not m or ' -eq ' in line or re.match(r'^[A-Za-z]:\\', line.strip()):
+            return False
+        label = m.group(1).strip()
+        if len(label.split()) > 6 or _DEF_EXCLUDED_LABEL_RE.match(label):
+            return False
+        if _DEF_KNOWN_RE.match(label):
+            return True
+        nxt = _DEF_RE.match(following) if following else None
+        return bool(nxt and not _DEF_EXCLUDED_LABEL_RE.match(nxt.group(1).strip()))
+
+    # ---------------------------------------------------------- continuations
+
+    def _continues(self, fence: str, line: str, prev: str) -> bool:
+        if fence == 'registry':
+            return bool(_REG_CONT_RE.match(line))
+        if fence == 'text':
+            return self._text_continues(line)
+        if fence == 'sql':
+            return self._sql_continues(line)
+        return self._command_continues(line, prev)
+
+    def _text_continues(self, line: str) -> bool:
+        if line[0] in ' \t':
+            return True
+        return bool(_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
+                    or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
+                    or self._is_definition(line))
+
+    @staticmethod
+    def _sql_continues(line: str) -> bool:
+        if line[0] in ' \t':
+            return True
+        s = line.strip()
+        return bool(_SQL_START_RE.match(s) or _SQL_CONT_RE.match(s))
+
+    def _command_continues(self, line: str, prev: str) -> bool:
+        s = line.strip()
+        if line[0] in ' \t':
+            return True
+        if prev.rstrip().endswith(('\\', '|', '&', '&&', ',', '{', '(', '`')):
+            return True
+        if s[0] in '|&}){.-$/\\~[<>#"\'%@!;':
+            return True
+        if self._command_type(s):
+            return True
+        if (_PERM_RE.search(s) or _CERT_RE.search(s) or _EVENT_RE.search(s)
+                or _SAMPLE_RE.search(s)):
+            return True
+        if _PROSE_RE.match(s) or self._looks_like_sentence(s):
+            return False
+        # Short, non-sentence lines directly under a command are usually its output.
+        return True
+
+    # ------------------------------------------------------------------ misc
 
     @staticmethod
     def _split_front_matter(markdown: str) -> Tuple[str, str]:
@@ -207,18 +592,6 @@ class MarkdownFormatter:
             return '', normalized
         end += 5
         return normalized[:end], normalized[end:].lstrip('\n')
-
-    @staticmethod
-    def _longest_backtick_run(lines: Iterable[str]) -> int:
-        longest = 0
-        for line in lines:
-            runs = re.findall(r'`+', line)
-            longest = max(longest, *(len(run) for run in runs), longest)
-        return longest
-
-    @staticmethod
-    def _already_fenced(text: str) -> bool:
-        return bool(re.match(r'^\s*(`{3,}|~{3,})', text))
 
 
 def format_markdown(markdown: str) -> str:
