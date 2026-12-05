@@ -70,7 +70,7 @@ TOOLS = [
     "Oracle Enterprise Manager", "SQL Server Management Studio",
     "Active Directory Administrative Center", "Server Manager", "Computer Management",
     "Registry Editor", "Explorer", "Windows Registry Editor", "Task Scheduler",
-    "Credential Manager",
+    "Credential Manager", "Windows PowerShell", "PowerShell", "Command Prompt",
 ]
 
 # Executables / console snap-ins that are always rendered as `code` when seen in prose
@@ -81,6 +81,18 @@ EXECUTABLES = [
     "icacls", "netsh", "bcdedit", "sqlcmd", "psql", "sqlplus", "auditpol", "setspn", "netdom",
     "repadmin", "dcdiag", "ntdsutil",
 ]
+
+# File extensions that mark a bare word as a file name (rendered as `code`)
+FILE_EXTENSIONS = [
+    "conf", "cfg", "ini", "xml", "log", "json", "yaml", "yml", "config", "sh", "ps1", "psm1",
+    "bat", "cmd", "reg", "sys", "dll", "exe", "msc", "pol", "rules", "service", "repo", "pem",
+    "crt", "cer", "key", "jks", "p12", "pfx", "properties", "txt", "csv", "ora", "sql", "plist",
+    "mdb", "mdf", "ldf", "bak", "zip", "gz", "tar", "pl", "py", "vbs", "js", "htm", "html",
+    "asp", "aspx", "wsdl", "dat", "db", "lst", "map", "mof", "inf", "adm", "admx", "adml",
+    "policy", "defs", "d", "rpm", "deb", "msi", "evtx", "pfs", "gpo",
+]
+# Well-known files that have no extension
+FILE_NAMES = ["sshd_config", "ssh_config", "sudoers", "fstab", "login.defs", "resolv.conf"]
 
 # Words that begin a prose sentence rather than a command.
 PROSE_STARTERS = (
@@ -105,6 +117,8 @@ _BLANK_RUN_RE = re.compile(r'\n{3,}')
 _CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
 
 _PROSE_RE = re.compile(r'(?i)^(?:%s):?\s' % PROSE_STARTERS)
+# Enumerated steps in the rule text: "a. Open ...", "2. Determine ...", "(c) Record ...", "iv) ..."
+_STEP_RE = re.compile(r'^(?:\(?[A-Za-z]|\d{1,2}|[ivxIVX]{1,4})[.)]\s+\S')
 
 # Command detection ----------------------------------------------------------
 _PS_PROMPT_RE = re.compile(r'^PS\s+[A-Za-z]:\\[^>]*>')
@@ -213,7 +227,9 @@ _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
 _REG_PATH_RE = re.compile(
     r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^\s,;"\'`]*[^\s,;"\'`.)]')
 _WIN_PATH_RE = re.compile(
-    r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)(?:[^\s,;"\'`()]*[^\s,;"\'`().:])?')
+    r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)'
+    r'(?:[\w.$%@{}#+()-]+(?: [\w.$%@{}#+()-]+){0,3}\\)*'
+    r'(?:[^\s,;"\'`()]*[^\s,;"\'`().:])?')
 _ENV_PATH_RE = re.compile(r'%[A-Za-z]+%\\[^\s,;"\'`]*[^\s,;"\'`.)]')
 _UNIX_PATH_RE = re.compile(
     r'(?<![\w/`.])/(?:etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt)'
@@ -228,8 +244,31 @@ def _alternation(names: List[str]) -> str:
 
 
 def _word_regex(names: List[str]):
-    return re.compile(r'(?<![\w`*])(?:%s)(?![\w`*])' % _alternation(names))
+    return re.compile(r'(?<![\w`*.])(?:%s)(?![\w`*]|\.\w)' % _alternation(names))
 
+
+_EXT_ALT = _alternation(FILE_EXTENSIONS)
+_NAME_ALT = _alternation(FILE_NAMES)
+_UNIX_ROOTS = ('etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt|'
+               'run|media')
+
+# Relative Windows paths: .\scripts\x.ps1, ..\conf, config\settings.ini (never DOMAIN\account)
+_REL_WIN_PATH_RE = re.compile(
+    r'(?<![\w`\\/.:])(?:\.{1,2}\\(?:[\w.$%@{}#+-]+\\)*[\w.$%@{}#+-]+|'
+    r'(?:[\w.$%@{}#+-]+\\)+[\w$%@{}#+-]+\.(?i:EXT)\b)'.replace('EXT', _EXT_ALT))
+# Relative unix paths: ./run.sh, ../conf, ~/.ssh/config, conf.d/audit.rules
+_REL_UNIX_PATH_RE = re.compile(
+    r'(?<![\w`/.:~])(?:(?:\./|\.\./|~/)[\w.$%@{}#+/-]*[\w$%@{}#+-]|'
+    r'(?:[\w.$%@{}#+-]+/)+[\w$%@{}#+-]+\.(?i:EXT)\b)'.replace('EXT', _EXT_ALT))
+# Bare file names: sshd_config, audit.rules, config.xml
+_FILENAME_RE = re.compile(
+    r'(?<![\w`*/\\.@-])(?:NAMES|[\w$%-]+(?:\.[\w$%-]+)*\.(?i:EXT))(?![\w`*@/\\-]|\.\w)'
+    .replace('NAMES', _NAME_ALT).replace('EXT', _EXT_ALT))
+# A whole quoted string that is a path or file name
+_PATHLIKE_RE = re.compile(
+    r'^(?:(?:[A-Za-z]:\\|\\\\|%[A-Za-z_]+%|/(?:ROOTS)\b|\.{1,2}[\\/]|~/|'
+    r'(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\)[^"\u201c\u201d]*|'
+    r'[\w$%.-]+(?:[\\/][\w .$%-]+)*\.(?i:EXT))$'.replace('ROOTS', _UNIX_ROOTS).replace('EXT', _EXT_ALT))
 
 _EXE_RE = re.compile(r'(?<![\w`*.-])(?:%s)(?![\w`*-]|\.\w)' % _alternation(EXECUTABLES))
 _KEYWORD_RE = _word_regex(KEYWORDS)
@@ -324,6 +363,11 @@ class MarkdownFormatter:
                 continue
 
             if not stripped:
+                # Registry/text listings often have blank lines between entries; keep them in
+                # one block when the next non-blank line still belongs to it.
+                if fence in ('registry', 'text') and self._blank_continues(fence, lines, idx):
+                    out.append('')
+                    continue
                 fence = self._close(out, fence)
                 out.append('')
                 prev = line
@@ -361,6 +405,9 @@ class MarkdownFormatter:
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_REL_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_REL_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_FILENAME_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_GUID_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_CCI_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_EXE_RE, lambda m: '`%s`' % m.group(0), t)
@@ -402,7 +449,7 @@ class MarkdownFormatter:
         inner = m.group(1).strip()
         if not inner or '`' in inner or _PH_OPEN in inner:
             return m.group(0)
-        if self._command_type(inner):
+        if self._command_type(inner) or _PATHLIKE_RE.match(inner):
             return '`%s`' % inner
         return '**%s**' % inner
 
@@ -521,8 +568,11 @@ class MarkdownFormatter:
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
         if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
-                or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)):
+                or _CERT_RE.search(line) or _PERM_RE.search(line)):
             return True
+        if _PATH_START_RE.match(line) and (len(line.split()) <= 4 or line.rstrip()[-1] not in '.:?!'
+                                           and len(line.split()) <= 6):
+            return True     # a line that is just a path (not a sentence that starts with one)
         return self._is_definition(line, lines[idx + 1] if idx + 1 < len(lines) else '')
 
     def _is_definition(self, line: str, following: str = '') -> bool:
@@ -539,7 +589,16 @@ class MarkdownFormatter:
 
     # ---------------------------------------------------------- continuations
 
+    def _blank_continues(self, fence: str, lines: List[str], idx: int) -> bool:
+        """True if the next non-blank line (after up to 3 blanks) continues the open block."""
+        for j in range(idx + 1, min(idx + 5, len(lines))):
+            if lines[j].strip():
+                return self._continues(fence, lines[j], '')
+        return False
+
     def _continues(self, fence: str, line: str, prev: str) -> bool:
+        if _STEP_RE.match(line.strip()):
+            return False            # "c. Record the ..." is prose, whatever block is open
         if fence == 'registry':
             return bool(_REG_CONT_RE.match(line))
         if fence == 'text':
@@ -577,6 +636,9 @@ class MarkdownFormatter:
             return True
         if _PROSE_RE.match(s) or self._looks_like_sentence(s):
             return False
+        words = s.split()
+        if len(words) >= 7 and s.endswith(('.', ':')) and not _CMD_ARGS_RE.search(s):
+            return False            # long sentence, even if it starts in lowercase
         # Short, non-sentence lines directly under a command are usually its output.
         return True
 
