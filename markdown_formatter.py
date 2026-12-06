@@ -94,6 +94,15 @@ FILE_EXTENSIONS = [
 # Well-known files that have no extension
 FILE_NAMES = ["sshd_config", "ssh_config", "sudoers", "fstab", "login.defs", "resolv.conf"]
 
+# First words of product CLI commands that carry no option flags ("security login show").
+# Only used when the document is a CLI-product STIG (see _CLI_DOC_RE), never elsewhere.
+CLI_ROOTS = [
+    "security", "vserver", "cluster", "system", "network", "volume", "vol", "storage", "aggregate",
+    "snapmirror", "snapshot", "lun", "event", "job", "set", "request", "statistics", "export-policy",
+    "dns", "date", "autosupport", "qtree", "quota", "nfs", "cifs", "iscsi", "fcp", "ems", "license",
+    "node", "diag", "unix-user", "unix-group", "name-service", "ntp", "snmp", "version",
+]
+
 # Words that begin a prose sentence rather than a command.
 PROSE_STARTERS = (
     "a value of|add|check|configure|ensure|example|for|if|in|note|open|review|set|the|this|under|"
@@ -118,7 +127,8 @@ _CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
 
 _PROSE_RE = re.compile(r'(?i)^(?:%s):?\s' % PROSE_STARTERS)
 # Enumerated steps in the rule text: "a. Open ...", "2. Determine ...", "(c) Record ...", "iv) ..."
-_STEP_RE = re.compile(r'^(?:\(?[A-Za-z]|\d{1,2}|[ivxIVX]{1,4})[.)]\s+\S')
+_STEP_RE = re.compile(
+    r'^(?:(?:\(?[A-Za-z]|\d{1,2}|[ivxIVX]{1,4})[.)]\s+\S|Step\s+\d+\s*[:.)])')
 
 # Command detection ----------------------------------------------------------
 _PS_PROMPT_RE = re.compile(r'^PS\s+[A-Za-z]:\\[^>]*>')
@@ -178,7 +188,21 @@ _CMD_WEAK = (
 _CMD_WEAK_RE = re.compile(r'^(?:sudo\s+)?(?:%s)\s' % _CMD_WEAK)
 _CMD_ARGS_RE = re.compile(r'(?:^|\s)(?:-{1,2}[A-Za-z]|/[A-Za-z?]|\||>|<|\./|\S+/\S+|\S*=\S*)')
 
-_CISCO_PROMPT_RE = re.compile(r'^[A-Za-z0-9._@-]+(?:\([a-z0-9._-]+\))?[>#]\s*[a-z]')
+# Device prompts: R1(config)#cmd, RP/0/0/CPU0:R3(config-line)#cmd, switch>show ...
+_CISCO_PROMPT_RE = re.compile(
+    r'^(?![A-Za-z][A-Za-z0-9+.-]*://)[A-Za-z0-9._@/:-]+(?:\([a-z0-9._-]+\))?[>#]\s*\S')
+_ONTAP_PROMPT_RE = re.compile(r'^[\w.-]+\s?::[*]?>\s*\S')          # cluster1::> cmd, node::*> cmd
+# A lower-case command carrying -options: "security login show -role admin"
+_CLI_OPT_RE = re.compile(r'(?:^|\s)-{1,2}[a-z][\w-]*(?=\s|$)')
+_CLI_DOC_RE = re.compile(r'(?i)\b(?:netapp|ontap)\b')
+_CISCO_PROMPT_EMPTY_RE = re.compile(r'^[A-Za-z0-9._@/:-]+(?:\([a-z0-9._-]+\))?[>#]\s*$')
+_CISCO_SEQ_RE = re.compile(r'^\d+\s+(?:permit|deny|remark|evaluate)\b')
+_CISCO_SINGLE = frozenset(
+    'end exit commit root top abort ntp ssh line router interface logging banner aaa snmp-server '
+    'telnet http netconf service control-plane vrf ipv4 ipv6 key keychain tcp lldp rsvp l2vpn mpls '
+    'bgp ospf ospfv3 isis pim igmp mld msdp bfd cdp snmp tacacs radius multicast-routing lpts '
+    'traffic-eng hostname clock domain'.split())
+_BANNER_RE = re.compile(r'(?i)\bbanner\s+(?:login|motd|exec|incoming)\s+(\S+)')
 _CISCO_CMD_RE = re.compile(
     r'^(?:show|configure terminal|conf t|interface|ip|ipv6|no|router|class-map|policy-map|'
     r'access-list|line|snmp-server|aaa|logging|ntp|crypto|service|enable|permit|deny|username|'
@@ -249,7 +273,7 @@ _DEF_KNOWN_RE = re.compile(
     r'permissions|mode|status|state|start ?type|startup type|service name|display name|account|'
     r'name|version|command line)$')
 _DEF_EXCLUDED_LABEL_RE = re.compile(
-    r'(?i)^(?:%s|notes?|warnings?|examples?|important|caution|tip|fix|finding|verify|results?)\b'
+    r'(?i)^(?:%s|notes?|warnings?|examples?|important|caution|tip|fix|finding|verify|results?|step)\b'
     % PROSE_STARTERS)
 
 # Inline patterns --------------------------------------------------------------
@@ -346,16 +370,19 @@ class MarkdownFormatter:
 
     _body_start = 0     # index in the output list where the open code block's body begins
     _network = False    # True for network-device STIGs (enables Cisco IOS detection)
+    _cli_roots = False  # True for CLI-product STIGs such as NetApp ONTAP (enables CLI_ROOTS)
     _expect_data = False    # previous prose line ended in ':' - config/output lines may follow
     _strong_data = False    # ... and it announced output ("Example output:")
     _strong_block = False   # the open text block holds announced output (runs to a blank line)
     _prev_prose = ''        # the last prose line (markup removed), for config lines that echo it
+    _banner = None          # closing delimiter of a device banner that is still open
 
     # ------------------------------------------------------------------ public
 
     def format(self, markdown: str) -> str:
         front_matter, body = self._split_front_matter(markdown)
         self._network = bool(_NETWORK_DOC_RE.search(front_matter))
+        self._cli_roots = bool(_CLI_DOC_RE.search(front_matter))
         return front_matter + self.format_body(body)
 
     def format_body(self, body: str) -> str:
@@ -412,6 +439,16 @@ class MarkdownFormatter:
                 prev = line
                 continue
 
+            if self._banner is not None and fence is not None:
+                if _STEP_RE.match(stripped) or (_CISCO_PROMPT_RE.match(stripped)
+                                                and '(' in stripped.split('#')[0]):
+                    self._banner = None     # the banner was never closed in the text
+                else:
+                    out.append(line)        # banner text (blank lines included) runs to its delimiter
+                    self._track_banner(line)
+                    prev = line
+                    continue
+
             if not stripped:
                 # Registry/text listings often have blank lines between entries; keep them in
                 # one block when the next non-blank line still belongs to it.
@@ -435,6 +472,7 @@ class MarkdownFormatter:
                 forced, keep_next = keep_next, False
                 if forced or self._continues(fence, line, prev):
                     out.append(line)
+                    self._track_banner(line)
                     prev = line
                     continue
                 fence = self._close(out, fence)
@@ -511,12 +549,14 @@ class MarkdownFormatter:
 
         lang = self._block_start(lines, idx, line)
         strong = bool(self._strong_data and lang == 'text')
-        if not lang and self._strong_data and not self._looks_like_sentence(line) \
-                and not _PROSE_RE.match(line.strip()) and not _STEP_RE.match(line.strip()):
-            lang, strong = 'text', True         # first line of announced output
+        data_lang = 'cisco-ios' if self._network else 'text'
+        if not lang and self._strong_data and (line[:2] == '  ' or (
+                not self._looks_like_sentence(line) and not _PROSE_RE.match(line.strip())
+                and not _STEP_RE.match(line.strip()))):
+            lang, strong = data_lang, True      # first line of announced output
         elif not lang and ((self._expect_data and self._data_loose(line))
                            or self._echoes_prev(line)):
-            lang = 'text'
+            lang = data_lang
         if lang:
             out.append('```' + lang)
             self._body_start = len(out)
@@ -524,6 +564,7 @@ class MarkdownFormatter:
             self._expect_data = self._strong_data = False
             self._prev_prose = ''
             out.append(line)
+            self._track_banner(line)
             return lang
 
         text = line.strip()
@@ -535,11 +576,24 @@ class MarkdownFormatter:
 
     def _close(self, out: List[str], fence: Optional[str]) -> Optional[str]:
         self._strong_block = False
+        self._banner = None
         if fence is not None:
+            while out and not out[-1].strip():
+                out.pop()
             if fence in ('powershell', 'shell', 'sql', 'cisco-ios'):
                 self._unquote_body(out, self._body_start)
             out.append('```')
         return None
+
+    def _track_banner(self, line: str) -> None:
+        """A device banner is free text between two delimiters (banner login ^C ... ^C)."""
+        if self._banner is not None:
+            if line.rstrip().endswith(self._banner):
+                self._banner = None
+            return
+        m = _BANNER_RE.search(line)
+        if m and m.group(1) not in line[m.end():]:
+            self._banner = m.group(1)
 
     @staticmethod
     def _unquote_body(out: List[str], start: int) -> None:
@@ -563,7 +617,7 @@ class MarkdownFormatter:
         inner = m.group(1).strip()
         if not inner or '`' in inner or _PH_OPEN in inner:
             return m.group(0)
-        if self._command_type(inner) or _PATHLIKE_RE.match(inner):
+        if self._command_type(inner, generic=False) or _PATHLIKE_RE.match(inner):
             return '`%s`' % inner
         return '**%s**' % inner
 
@@ -607,13 +661,13 @@ class MarkdownFormatter:
             if end > 1:
                 cmd = rest[1:end].strip()
                 tail = rest[end + 1:]
-                if cmd and self._command_type(cmd):
+                if cmd and self._command_type(cmd, generic=False):
                     return cmd, (self.format_inline(tail) if tail.strip() else tail)
             return None
         cmd = rest.rstrip('.;:!?, ')
         tail = rest[len(cmd):].strip()
         if cmd and len(cmd.split()) <= 14 and not self._TAIL_PROSE_RE.search(cmd) \
-                and self._command_type(cmd):
+                and self._command_type(cmd, generic=False):
             return cmd, tail
         return None
 
@@ -629,7 +683,7 @@ class MarkdownFormatter:
             return True
         return len(words) >= 3 and end in '.:?!'
 
-    def _command_type(self, line: str) -> Optional[str]:
+    def _command_type(self, line: str, generic: bool = True) -> Optional[str]:
         """Return 'powershell', 'sql', 'shell', 'cisco-ios' or None for a single line."""
         s = line.strip().lstrip('"\u201c\u201d\u2018\'')
         if not s or len(s) > 2000:
@@ -640,12 +694,25 @@ class MarkdownFormatter:
             return 'sql'
         if _CISCO_PROMPT_RE.match(s) and (self._network or '(config' in s.split('#')[0]):
             return 'cisco-ios'
-        if _SHELL_PROMPT_RE.match(s):
+        if self._network and _CISCO_PROMPT_EMPTY_RE.match(s) and re.search(r'[(:/]', s):
+            return 'cisco-ios'
+        if self._network and (_CISCO_SEQ_RE.match(s) or s == '!' or s.startswith('! ')
+                              or s == '^C'):
+            return 'cisco-ios'
+        if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s):
             return 'shell'
         if _PS_CMDLET_RE.match(s):
             return 'powershell'
         if _SQL_START_RE.match(s) and (s == 'GO' or s.rstrip().endswith(';') or len(s.split()) >= 2):
             return 'sql'
+        if s[0].islower() and not s.endswith(('.', '?', '!')):
+            words = s.split()
+            bare = re.sub(r'<[^<>\n]*>|(?:^|\s)-\S+', ' ', s)    # options/placeholders are not prose
+            if len(words) >= 2 and self._stops(bare) < 2:
+                if 2 <= len(words) <= 24 and _CLI_OPT_RE.search(s) and not self._data_strict(s):
+                    return 'cisco-ios' if self._network else 'shell'     # words with -options
+                if self._cli_roots and words[0] in CLI_ROOTS and len(words) <= 24:
+                    return 'shell'
         if _PROSE_RE.match(s):
             return None
         if _SQL_LOWER_RE.match(s):
@@ -666,8 +733,16 @@ class MarkdownFormatter:
             return None
         if _CMD_WEAK_RE.match(s) and s[0].islower() and _CMD_ARGS_RE.search(s):
             return 'shell'
-        if self._network and s[0].islower() and _CISCO_CMD_RE.match(s) and len(s.split()) >= 2:
-            return 'cisco-ios'
+        if self._network and s[0].islower():
+            words = s.split()
+            if _CISCO_CMD_RE.match(s) and len(words) >= 2:
+                return 'cisco-ios'
+            # Whole lines that start in lower case in a router STIG are CLI, not prose (prose
+            # starts upper-case). Not applied to quoted phrases inside a sentence.
+            if (generic and len(words) <= 16 and not s.endswith(('.', '?', '!')) and self._stops(s) < 2
+                    and not _STEP_RE.match(s)
+                    and (len(words) >= 2 or s in _CISCO_SINGLE)):
+                return 'cisco-ios'
         return None
 
     # ----------------------------------------------------------- block starts
@@ -678,6 +753,11 @@ class MarkdownFormatter:
         lang = self._command_type(line)
         if lang:
             return lang
+        s = line.strip()
+        if (self._network and idx + 1 < len(lines) and lines[idx + 1].strip()
+                and lines[idx + 1][:1] in ' \t' and re.match(r'^[a-z][\w. -]*$', s)
+                and len(s.split()) <= 6 and self._stops(s) < 2):
+            return 'cisco-ios'          # a stanza header: the next line is indented
         if self._text_start(lines, idx, line):
             return 'text'
         return None
@@ -717,6 +797,8 @@ class MarkdownFormatter:
             nxt = lines[j]
             if not nxt.strip() or (not command_fence and _CONNECTOR_RE.match(nxt)):
                 continue                # skip blanks and lone "Or" / "And" between alternatives
+            if _HEADING_RE.match(nxt) or nxt.strip() == '---':
+                return False
             if command_fence:           # another command of the same kind, or its output, joins
                 if _STEP_RE.match(nxt.strip()):
                     return False
