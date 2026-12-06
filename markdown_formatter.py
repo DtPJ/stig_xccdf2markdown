@@ -185,6 +185,29 @@ _CISCO_CMD_RE = re.compile(
     r'banner|hostname|control-plane|vrf|spanning-tree|switchport|vlan|match|set|police|'
     r'transport|exec-timeout|login|password|key chain|tacacs|radius|http|clock|boot|end|exit)\s')
 
+# Config files / command output ---------------------------------------------------
+_STOPWORDS = frozenset(
+    'the a an is are be to of and or in on for with that this must will should not if as by it can '
+    'may have has been being these those which when where'.split())
+_DATA_STRICT_RES = [re.compile(x) for x in (
+    r'^-{1,2}(?:[A-Za-z]|[a-z][\w-]+)\s+\S',           # audit rules / options: -w /etc/passwd -p wa
+    r'^[A-Za-z_][\w.\[\]-]*\s*=\s*\S',                # key=value, key = value, KEY="value"
+    r'^\[[\w/.:@-]+\]$',                              # [section]
+    r'^\*\s+(?:hard|soft|-)\s+\w+\s+\S+',             # limits.conf
+    r'^(?:auth|account|password|session)\s+(?:required|requisite|sufficient|optional|include|'
+    r'substack|\[)',                                  # PAM
+    r'^/[\w./*-]+:\S',                                # grep -H output
+    r'^[\w-]+:[\w./-]+$',                             # system-db:local
+    r'^[\w*.,;-]+\.[\w*]+\s+[/@|-]',                  # syslog selector: auth.* /var/log/secure
+    r'^[A-Za-z][\w-]*\s+[\w@.-]+(?:,[\w@.-]+)+$',     # Ciphers a,b,c
+    r'^\[?\.\.\.\]?\s*$',                             # ellipsis between output chunks
+    r'^\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S',   # column-aligned rows
+)]
+# A prose line that introduces command output / config text
+_OUTPUT_INTRO_RE = re.compile(
+    r'(?i)\b(?:output|results?|similar to|following (?:lines?|rules?|keywords?|values?|entries|'
+    r'settings?|configuration|content|text)|example|as follows|as below|displayed)\b[^.]*:\s*$')
+
 # Registry detection ---------------------------------------------------------
 _REG_START_RE = re.compile(
     r'^(?:Windows Registry Editor Version|\[HKEY_|\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|'
@@ -192,7 +215,13 @@ _REG_START_RE = re.compile(
 _REG_CONT_RE = re.compile(
     r'^(?:\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|\s*\*?\s*(?i:Value\s+(?:Name|Type|Data))\s*:|'
     r'\s*\*?\s*Type\s*:|\s*\*?\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|'
-    r'\s*\*\s*Note\s*:|\s*Windows Registry Editor Version)')
+    r'\s*\*\s*Note\s*:|\s*0x[0-9A-Fa-f]+\b|\s*Windows Registry Editor Version)')
+_NETWORK_DOC_RE = re.compile(
+    r'(?i)\b(?:cisco|juniper|junos|router|switch|network device|ios|nx-os|arista|palo alto|'
+    r'f5|firewall|brocade|aruba|infoblox)\b')
+_STRONG_STOP_RE = re.compile(
+    r'(?i)^(?:if|verify|note|notes|ensure|run|enter|execute|check|review|perform|navigate|open|'
+    r'select|click|this|these|the following)\s')
 _CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
 
 # Text-block detection -------------------------------------------------------
@@ -220,7 +249,7 @@ _DEF_KNOWN_RE = re.compile(
     r'permissions|mode|status|state|start ?type|startup type|service name|display name|account|'
     r'name|version|command line)$')
 _DEF_EXCLUDED_LABEL_RE = re.compile(
-    r'(?i)^(?:%s|note|warning|example|examples|important|caution|tip|fix|finding|verify|result)\b'
+    r'(?i)^(?:%s|notes?|warnings?|examples?|important|caution|tip|fix|finding|verify|results?)\b'
     % PROSE_STARTERS)
 
 # Inline patterns --------------------------------------------------------------
@@ -240,7 +269,7 @@ _WIN_PATH_RE = re.compile(
     r'(?:[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?')
 _ENV_PATH_RE = re.compile(r'%[A-Za-z]+%\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
 _UNIX_PATH_RE = re.compile(
-    r'(?<![\w/`.])/(?:etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt)'
+    r'(?<![\w/`.])/(?:etc|var|usr|home|opt|boot|root|sys|proc|dev|tmp|bin|sbin|lib|lib64|srv|mnt|run|media)'
     r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?(?![\w])')
 _GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
 _CCI_RE = re.compile(r'\bCCI-\d+\b')
@@ -316,11 +345,17 @@ class MarkdownFormatter:
     """Formats STIG rule text (Vulnerability Discussion, Fix Text, Check Content)."""
 
     _body_start = 0     # index in the output list where the open code block's body begins
+    _network = False    # True for network-device STIGs (enables Cisco IOS detection)
+    _expect_data = False    # previous prose line ended in ':' - config/output lines may follow
+    _strong_data = False    # ... and it announced output ("Example output:")
+    _strong_block = False   # the open text block holds announced output (runs to a blank line)
+    _prev_prose = ''        # the last prose line (markup removed), for config lines that echo it
 
     # ------------------------------------------------------------------ public
 
     def format(self, markdown: str) -> str:
         front_matter, body = self._split_front_matter(markdown)
+        self._network = bool(_NETWORK_DOC_RE.search(front_matter))
         return front_matter + self.format_body(body)
 
     def format_body(self, body: str) -> str:
@@ -328,6 +363,7 @@ class MarkdownFormatter:
         out: List[str] = []
         active = False                      # inside a content section
         fence: Optional[str] = None         # language of the code block we opened
+        keep_next = False                   # a blank line was kept inside the block
         src_fence: Optional[Tuple[str, int]] = None   # fence that already existed in the source
         prev = ''
 
@@ -350,6 +386,8 @@ class MarkdownFormatter:
                 heading = None      # '# command' in rule text is a root shell prompt
             if heading or stripped == '---':
                 fence = self._close(out, fence)
+                self._expect_data = self._strong_data = False
+                self._prev_prose = ''
                 if heading:
                     active = (len(heading.group(1)) == 4
                               and heading.group(2).strip().lower() in _CONTENT_SECTIONS)
@@ -362,6 +400,8 @@ class MarkdownFormatter:
             m = _FENCE_RE.match(stripped)
             if m:
                 fence = self._close(out, fence)
+                self._expect_data = self._strong_data = False
+                self._prev_prose = ''
                 src_fence = (m.group(1)[0], len(m.group(1)))
                 out.append(line)
                 prev = line
@@ -377,6 +417,7 @@ class MarkdownFormatter:
                 # one block when the next non-blank line still belongs to it.
                 if fence is not None and self._blank_continues(fence, lines, idx):
                     out.append('')
+                    keep_next = True
                     continue
                 fence = self._close(out, fence)
                 out.append('')
@@ -387,10 +428,12 @@ class MarkdownFormatter:
                     and self._blank_continues(fence, lines, idx):
                 out.append(line)        # "Or" / "And" between two alternatives stays in the block
                 prev = line
+                keep_next = True
                 continue
 
             if fence is not None:
-                if self._continues(fence, line, prev):
+                forced, keep_next = keep_next, False
+                if forced or self._continues(fence, line, prev):
                     out.append(line)
                     prev = line
                     continue
@@ -463,19 +506,35 @@ class MarkdownFormatter:
         inline = self._inline_command(line)
         if inline is not None:
             out.append(inline)
+            self._expect_data = self._strong_data = False
             return None
 
         lang = self._block_start(lines, idx, line)
+        strong = bool(self._strong_data and lang == 'text')
+        if not lang and self._strong_data and not self._looks_like_sentence(line) \
+                and not _PROSE_RE.match(line.strip()) and not _STEP_RE.match(line.strip()):
+            lang, strong = 'text', True         # first line of announced output
+        elif not lang and ((self._expect_data and self._data_loose(line))
+                           or self._echoes_prev(line)):
+            lang = 'text'
         if lang:
             out.append('```' + lang)
             self._body_start = len(out)
+            self._strong_block = strong
+            self._expect_data = self._strong_data = False
+            self._prev_prose = ''
             out.append(line)
             return lang
 
+        text = line.strip()
+        self._expect_data = text.endswith(':')
+        self._strong_data = self._expect_data and bool(_OUTPUT_INTRO_RE.search(text))
+        self._prev_prose = re.sub(r'[`*"]', '', text)
         out.append(self.format_inline(line))
         return None
 
     def _close(self, out: List[str], fence: Optional[str]) -> Optional[str]:
+        self._strong_block = False
         if fence is not None:
             if fence in ('powershell', 'shell', 'sql', 'cisco-ios'):
                 self._unquote_body(out, self._body_start)
@@ -566,7 +625,9 @@ class MarkdownFormatter:
         if not words or not s[0].isupper() or _PS_CMDLET_RE.match(s):
             return False
         end = s.rstrip()[-1]
-        return len(words) >= 5 or (len(words) >= 3 and end in '.:?!')
+        if len(words) >= 5 and (end in '.?!' or MarkdownFormatter._stops(s) >= 2):
+            return True
+        return len(words) >= 3 and end in '.:?!'
 
     def _command_type(self, line: str) -> Optional[str]:
         """Return 'powershell', 'sql', 'shell', 'cisco-ios' or None for a single line."""
@@ -577,7 +638,7 @@ class MarkdownFormatter:
             return 'powershell'
         if s.startswith('SQL>'):
             return 'sql'
-        if _CISCO_PROMPT_RE.match(s):
+        if _CISCO_PROMPT_RE.match(s) and (self._network or '(config' in s.split('#')[0]):
             return 'cisco-ios'
         if _SHELL_PROMPT_RE.match(s):
             return 'shell'
@@ -605,7 +666,7 @@ class MarkdownFormatter:
             return None
         if _CMD_WEAK_RE.match(s) and s[0].islower() and _CMD_ARGS_RE.search(s):
             return 'shell'
-        if s[0].islower() and _CISCO_CMD_RE.match(s) and len(s.split()) >= 2:
+        if self._network and s[0].islower() and _CISCO_CMD_RE.match(s) and len(s.split()) >= 2:
             return 'cisco-ios'
         return None
 
@@ -622,8 +683,9 @@ class MarkdownFormatter:
         return None
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
-        if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
-                or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)):
+        if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
+                or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)
+                or self._data_strict(line)):
             return True
         if _PATH_START_RE.match(line) and (len(line.split()) <= 4 or line.rstrip()[-1] not in '.:?!'
                                            and len(line.split()) <= 6):
@@ -655,8 +717,11 @@ class MarkdownFormatter:
             nxt = lines[j]
             if not nxt.strip() or (not command_fence and _CONNECTOR_RE.match(nxt)):
                 continue                # skip blanks and lone "Or" / "And" between alternatives
-            if command_fence:           # only another command of the same kind joins the block
-                return not _STEP_RE.match(nxt.strip()) and self._command_type(nxt) == fence
+            if command_fence:           # another command of the same kind, or its output, joins
+                if _STEP_RE.match(nxt.strip()):
+                    return False
+                return (self._command_type(nxt) == fence or self._data_strict(nxt)
+                        or self._data_loose(nxt))
             return self._continues(fence, nxt, '', after_blank=True)
         return False
 
@@ -672,6 +737,45 @@ class MarkdownFormatter:
         return self._command_continues(line, prev)
 
     @staticmethod
+    def _stops(s: str) -> int:
+        return sum(1 for w in re.findall(r"[A-Za-z']+", s.lower()) if w in _STOPWORDS)
+
+    @staticmethod
+    def _data_strict(line: str) -> bool:
+        s = line.strip()
+        if re.match(r'(?i)^[a-z][a-z0-9+.-]*://', s):
+            return False
+        return (bool(s) and len(s) < 2000 and any(r.match(s) for r in _DATA_STRICT_RES)
+                and MarkdownFormatter._stops(s) < 4)
+
+    def _data_loose(self, line: str) -> bool:
+        """A short line that is not prose; only trusted right after a line ending in ':'."""
+        s = line.strip()
+        words = s.split()
+        if not s or len(words) > 14 or s.endswith((':', '.', '?', '!')) or \
+                re.match(r'(?i)^(?:https?|ftp)://', s):
+            return False
+        return not (_STEP_RE.match(s) or _PROSE_RE.match(s) or self._looks_like_sentence(s)
+                    or self._stops(s) >= 2)
+
+    def _echoes_prev(self, line: str) -> bool:
+        """'PubkeyAuthentication yes' right after 'Set the option PubkeyAuthentication to yes.'"""
+        s = line.strip()
+        words = s.split()
+        if not self._prev_prose or not 2 <= len(words) <= 10 or s.endswith(('.', ':', '?', '!')):
+            return False
+        first = words[0]
+        return (len(first) >= 5 and bool(re.search(r'[A-Z_\d]', first[1:])) and
+                first in self._prev_prose and not self._looks_like_sentence(s))
+
+    def _list_data(self, line: str) -> bool:
+        """A bullet that is a data entry; a bullet that is a full sentence stays prose."""
+        if not _LIST_RE.match(line):
+            return False
+        item = re.sub(r'^\s*[-*]\s+', '', line).strip()
+        return not (len(item.split()) >= 6 and (item.endswith('.') or self._stops(item) >= 2))
+
+    @staticmethod
     def _is_acl(line: str) -> bool:
         s = line.strip()
         if not _ACL_RE.match(line) or s.endswith('.'):
@@ -682,9 +786,14 @@ class MarkdownFormatter:
     def _text_continues(self, line: str, after_blank: bool = False) -> bool:
         if line[0] in ' \t':
             return True
-        if (_LIST_RE.match(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
+        if self._strong_block and not after_blank:      # announced output runs to the blank line
+            return not (_STRONG_STOP_RE.match(line.strip()) or _STEP_RE.match(line.strip()))
+        if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
                 or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
-                or self._is_acl(line) or self._is_definition(line, loose=True)):
+                or self._is_acl(line) or self._is_definition(line, loose=True)
+                or self._data_strict(line)):
+            return True
+        if not after_blank and self._data_loose(line):
             return True
         # A short unfinished line directly under a listing is another entry ("Local administrator
         # account(s)"), but never after a blank line, where it is more likely a new paragraph.
@@ -707,7 +816,7 @@ class MarkdownFormatter:
             return True
         if s[0] in '|&}){.-$/\\~[<>#"\'%@!;':
             return True
-        if self._command_type(s):
+        if self._command_type(s) or self._data_strict(s):
             return True
         if (_PERM_RE.search(s) or _CERT_RE.search(s) or _EVENT_RE.search(s)
                 or _SAMPLE_RE.search(s)):
