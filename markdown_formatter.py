@@ -240,12 +240,16 @@ _REG_CONT_RE = re.compile(
     r'^(?:\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|\s*\*?\s*(?i:Value\s+(?:Name|Type|Data))\s*:|'
     r'\s*\*?\s*Type\s*:|\s*\*?\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|'
     r'\s*\*\s*Note\s*:|\s*0x[0-9A-Fa-f]+\b|\s*Windows Registry Editor Version)')
+_IOS_DOC_RE = re.compile(r'(?i)\b(?:cisco|ios|nx-os|arista|brocade|aruba)\b')
 _NETWORK_DOC_RE = re.compile(
     r'(?i)\b(?:cisco|juniper|junos|router|switch|network device|ios|nx-os|arista|palo alto|'
     r'f5|firewall|brocade|aruba|infoblox)\b')
 _STRONG_STOP_RE = re.compile(
     r'(?i)^(?:if|verify|note|notes|ensure|run|enter|execute|check|review|perform|navigate|open|'
     r'select|click|this|these|the following)\s')
+_NAV_LEAD_WORDS = frozenset(
+    'select navigate click go open choose expand double-click right-click in on from to under then '
+    'and the using use at via see'.split())
 _CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
 
 # Text-block detection -------------------------------------------------------
@@ -297,7 +301,7 @@ _UNIX_PATH_RE = re.compile(
     r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?(?![\w])')
 _GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
 _CCI_RE = re.compile(r'\bCCI-\d+\b')
-_NAV_RE = re.compile(r'\s+(?:->|\u2192|>>|>)\s+')
+_NAV_RE = re.compile(r'\s+(?:->|\u2192|>>|>)\s+(?!\d)')
 
 
 def _alternation(names: List[str]) -> str:
@@ -370,6 +374,7 @@ class MarkdownFormatter:
 
     _body_start = 0     # index in the output list where the open code block's body begins
     _network = False    # True for network-device STIGs (enables Cisco IOS detection)
+    _cli = 'cisco-ios'  # fence language for device CLI: 'cisco-ios' for IOS-style documents, else 'shell'
     _cli_roots = False  # True for CLI-product STIGs such as NetApp ONTAP (enables CLI_ROOTS)
     _expect_data = False    # previous prose line ended in ':' - config/output lines may follow
     _strong_data = False    # ... and it announced output ("Example output:")
@@ -382,6 +387,7 @@ class MarkdownFormatter:
     def format(self, markdown: str) -> str:
         front_matter, body = self._split_front_matter(markdown)
         self._network = bool(_NETWORK_DOC_RE.search(front_matter))
+        self._cli = 'cisco-ios' if (not self._network or _IOS_DOC_RE.search(front_matter)) else 'shell'
         self._cli_roots = bool(_CLI_DOC_RE.search(front_matter))
         return front_matter + self.format_body(body)
 
@@ -524,10 +530,11 @@ class MarkdownFormatter:
 
     @staticmethod
     def _bold_nav_labels(t: str, mask: '_Masker') -> str:
-        """In "A >> B >> C" the pieces between two arrows can only be menu/policy labels."""
+        """In "A >> B >> C" the pieces between two arrows can only be menu/policy labels; the
+        capitalised words next to the first and last arrow are labels too."""
         parts = _NAV_RE.split(t)
         seps = _NAV_RE.findall(t)
-        if len(parts) < 3:
+        if len(parts) < 2:
             return t
         for k in range(1, len(parts) - 1):
             piece = parts[k]
@@ -535,6 +542,20 @@ class MarkdownFormatter:
             if (plain and len(piece.split()) <= 6 and not re.search(r'[.,:;]', piece)
                     and piece.strip() == piece and _PH_OPEN not in piece):
                 parts[k] = mask.put('**%s**' % piece)
+        m = re.search(r'((?:[A-Z][\w/-]*\s+){0,3}[A-Z][\w/-]*)\s*$', parts[0])
+        if m:
+            words = m.group(1).split()
+            while words and words[0].lower() in _NAV_LEAD_WORDS:
+                words.pop(0)
+            if words:
+                label = ' '.join(words)
+                at = parts[0].rfind(label)
+                if at >= 0:
+                    parts[0] = parts[0][:at] + mask.put('**%s**' % label) + parts[0][at + len(label):]
+        m = re.match(r'((?:[A-Z][\w/-]*\s+){0,3}[A-Z][\w/-]*)'
+                     r'(?=\s+(?:and|then|to|or|in|on|for|where|until)\b|[,.;:]|\s*$)', parts[-1])
+        if m and _PH_OPEN not in m.group(1):
+            parts[-1] = mask.put('**%s**' % m.group(1)) + parts[-1][m.end():]
         return ''.join(p + (seps[k] if k < len(seps) else '') for k, p in enumerate(parts))
 
     # -------------------------------------------------------------- line logic
@@ -549,7 +570,7 @@ class MarkdownFormatter:
 
         lang = self._block_start(lines, idx, line)
         strong = bool(self._strong_data and lang == 'text')
-        data_lang = 'cisco-ios' if self._network else 'text'
+        data_lang = self._cli if (self._network and self._cli == 'cisco-ios') else 'text'
         if not lang and self._strong_data and (line[:2] == '  ' or (
                 not self._looks_like_sentence(line) and not _PROSE_RE.match(line.strip())
                 and not _STEP_RE.match(line.strip()))):
@@ -693,12 +714,12 @@ class MarkdownFormatter:
         if s.startswith('SQL>'):
             return 'sql'
         if _CISCO_PROMPT_RE.match(s) and (self._network or '(config' in s.split('#')[0]):
-            return 'cisco-ios'
+            return self._cli if self._network else 'cisco-ios'
         if self._network and _CISCO_PROMPT_EMPTY_RE.match(s) and re.search(r'[(:/]', s):
-            return 'cisco-ios'
+            return self._cli
         if self._network and (_CISCO_SEQ_RE.match(s) or s == '!' or s.startswith('! ')
                               or s == '^C'):
-            return 'cisco-ios'
+            return self._cli
         if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s):
             return 'shell'
         if _PS_CMDLET_RE.match(s):
@@ -710,7 +731,7 @@ class MarkdownFormatter:
             bare = re.sub(r'<[^<>\n]*>|(?:^|\s)-\S+', ' ', s)    # options/placeholders are not prose
             if len(words) >= 2 and self._stops(bare) < 2:
                 if 2 <= len(words) <= 24 and _CLI_OPT_RE.search(s) and not self._data_strict(s):
-                    return 'cisco-ios' if self._network else 'shell'     # words with -options
+                    return self._cli if self._network else 'shell'       # words with -options
                 if self._cli_roots and words[0] in CLI_ROOTS and len(words) <= 24:
                     return 'shell'
         if _PROSE_RE.match(s):
@@ -736,13 +757,13 @@ class MarkdownFormatter:
         if self._network and s[0].islower():
             words = s.split()
             if _CISCO_CMD_RE.match(s) and len(words) >= 2:
-                return 'cisco-ios'
+                return self._cli
             # Whole lines that start in lower case in a router STIG are CLI, not prose (prose
             # starts upper-case). Not applied to quoted phrases inside a sentence.
             if (generic and len(words) <= 16 and not s.endswith(('.', '?', '!')) and self._stops(s) < 2
                     and not _STEP_RE.match(s)
                     and (len(words) >= 2 or s in _CISCO_SINGLE)):
-                return 'cisco-ios'
+                return self._cli
         return None
 
     # ----------------------------------------------------------- block starts
@@ -757,7 +778,7 @@ class MarkdownFormatter:
         if (self._network and idx + 1 < len(lines) and lines[idx + 1].strip()
                 and lines[idx + 1][:1] in ' \t' and re.match(r'^[a-z][\w. -]*$', s)
                 and len(s.split()) <= 6 and self._stops(s) < 2):
-            return 'cisco-ios'          # a stanza header: the next line is indented
+            return self._cli            # a stanza header: the next line is indented
         if self._text_start(lines, idx, line):
             return 'text'
         return None
@@ -837,6 +858,9 @@ class MarkdownFormatter:
         if not s or len(words) > 14 or s.endswith((':', '.', '?', '!')) or \
                 re.match(r'(?i)^(?:https?|ftp)://', s):
             return False
+        if (s[0].isupper() and len(words) >= 4 and self._stops(s) >= 1
+                and not re.search(r'[\d=*:/\\|>]', s)):
+            return False                # "Allow traffic within the same zone (intra-zone)"
         return not (_STEP_RE.match(s) or _PROSE_RE.match(s) or self._looks_like_sentence(s)
                     or self._stops(s) >= 2)
 
