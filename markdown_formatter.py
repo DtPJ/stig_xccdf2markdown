@@ -92,7 +92,8 @@ FILE_EXTENSIONS = [
     "policy", "defs", "d", "rpm", "deb", "msi", "evtx", "pfs", "gpo",
 ]
 # Well-known files that have no extension
-FILE_NAMES = ["sshd_config", "ssh_config", "sudoers", "fstab", "login.defs", "resolv.conf"]
+FILE_NAMES = ["sshd_config", "ssh_config", "sudoers", "fstab", "login.defs", "resolv.conf",
+              "cron.allow", "cron.deny", "at.allow", "at.deny"]
 
 # First words of product CLI commands that carry no option flags ("security login show").
 # Only used when the document is a CLI-product STIG (see _CLI_DOC_RE), never elsewhere.
@@ -110,7 +111,8 @@ PROSE_STARTERS = (
     "each|there|these|those|it|they|you|your|do|does|not|only|then|once|after|before|while|where|"
     "which|that|without|at|by|per|please|important|caution|result|results|finding|ask|"
     "obtain|determine|identify|locate|document|confirm|click|choose|expand|double-click|"
-    "right-click|press|go|log|sign|start|stop|restart|apply|remove|disable|enable|edit|change"
+    "right-click|press|go|log|sign|start|stop|restart|apply|remove|disable|enable|edit|change|"
+    "insert|append|uncomment|replace|modify|search|delete|launch|browse"
 )
 
 MAX_INLINE_LEN = 4000          # lines longer than this are left untouched (safety valve)
@@ -125,7 +127,7 @@ _BLANK_RUN_RE = re.compile(r'\n{3,}')
 
 _CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
 
-_PROSE_RE = re.compile(r'(?i)^(?:%s):?\s' % PROSE_STARTERS)
+_PROSE_RE = re.compile(r'(?i)^(?:%s):?(?:\s|$)' % PROSE_STARTERS)
 # Enumerated steps in the rule text: "a. Open ...", "2. Determine ...", "(c) Record ...", "iv) ..."
 _STEP_RE = re.compile(
     r'^(?:(?:\(?[A-Za-z]|\d{1,2}|[ivxIVX]{1,4})[.)]\s+\S|Step\s+\d+\s*[:.)])')
@@ -140,19 +142,26 @@ _PS_CMDLET_RE = re.compile(
     r'dismount|expand|backup|restore|confirm|debug|trace|push|pop|group|tee|unlock|lock|'
     r'search|submit|publish|limit|step|sync)-[A-Z][A-Za-z0-9]{2,}')
 _PS_OTHER_RE = re.compile(
-    r'^(?:\$[A-Za-z_][\w:.]*\s*(?:=|\.|\|)|\[[A-Za-z][\w.]*\]\s*\$|\(\s*\[ADSI\]|'
+    r'^(?:sl\s+\S|\$[A-Za-z_][\w:.]*\s*(?:=|\.|\|)|\[[A-Za-z][\w.]*\]\s*\$|\(\s*\[ADSI\]|'
     r'\(\s*(?:Get|New|Invoke|Import|Select)-[A-Z]|'
     r'(?i:if|foreach|for|while|try|catch|function|param)\s*[({]|\|\s*[A-Za-z])')
 
 _SQL_START_RE = re.compile(
     r'^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|EXEC|EXECUTE|USE|SHOW|'
-    r'DESCRIBE|DECLARE|BEGIN|COMMIT|ROLLBACK|TRUNCATE|MERGE|WITH|SET|GO)\b')
+    r'DESCRIBE|DECLARE|BEGIN|COMMIT|ROLLBACK|TRUNCATE|MERGE|WITH|SET|GO|RECONFIGURE|DBCC)\b')
+_SQL_PROC_RE = re.compile(r'^(?:sp|xp)_\w+\b')                # sp_configure 'x', 0;
+_SQL_CONT_LOWER_RE = re.compile(
+    r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
+    r'group by|order by|having|union(?: all)?)\b')
+_SQL_SYMBOL_RE = re.compile(r"[=<>(')]|\b\w+\.\w+|\b(?:in|like|is|null)\b")
+_SQL_OPEN_END_RE = re.compile(r'(?i)(?:,|\(|\b(?:AS|AND|OR|ON|BY|FROM|JOIN|WHERE|SELECT|SET|NOT|IN|LIKE|CASE|WHEN|THEN|ELSE))\s*$')
 _SQL_LOWER_RE = re.compile(
     r'(?i)^(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|use)\b.*;\s*$')
 _SQL_CONT_RE = re.compile(
     r'^(?:FROM|WHERE|JOIN|ON|AND|OR|ORDER|GROUP|HAVING|UNION|VALUES|INTO|AS|LEFT|RIGHT|INNER|'
     r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^[(),;]|^--|^/\*')
 
+_ABS_CMD_RE = re.compile(r'^/(?:usr|bin|sbin|opt|lib)/[\w./-]+\s+-{1,2}[A-Za-z]')
 _SHELL_PROMPT_RE = re.compile(r'^(?:\$\s+\S|#\s+\S|[A-Za-z]:\\[^>\s]*>\s*\S)')
 
 # Command names that are unambiguous enough to count as a command
@@ -168,7 +177,12 @@ _CMD_STRONG = (
     "takeown|robocopy|xcopy|schtasks|qwinsta|klist|ktpass|nltest|dnscmd|gpupdate|kinit|"
     "ausearch|aureport|rsyslogd|visudo|passwd|ssh-keygen|sshd|chcon|restorecon|setsebool|"
     "getsebool|mokutil|fdisk|parted|vgs|lvs|pvs|ldapsearch|snmpwalk|dig|nmap|tcpdump|cat|ls|"
-    "ps|df|rm|cp|mv|mkdir|echo|vim|nano|reg|sc|cmd|dir")
+    "ps|df|rm|cp|mv|mkdir|echo|vim|nano|reg|sc|cmd|dir|"
+    # Solaris / illumos
+    "pfexec|pfedit|svcs|svcadm|svccfg|svcprop|inetadm|ipadm|dladm|ipf|ipfstat|ipfs|pfctl|logins|"
+    "getent|auditconfig|auditreduce|praudit|roleadd|rolemod|roledel|userdel|zonename|zoneadm|"
+    "zonecfg|zfs|zpool|coreadm|dumpadm|routeadm|cryptoadm|sxadm|virtinfo|eeprom|userattr|"
+    "pkg|bart|mkpwdict|projadd|newaliases|xauth|xhost|rmformat|umount|chgrp|nawk")
 _CMD_STRONG_RE = re.compile(r'(?i)^(?:sudo\s+)?(?:%s)(?=\s|$)' % _CMD_STRONG)
 _STANDALONE = {
     "getenforce", "sestatus", "uname", "lsmod", "ipconfig", "tasklist", "netstat", "dcdiag",
@@ -184,7 +198,8 @@ _WINDOWS_TOOLS = {
 _CMD_WEAK = (
     "find|list|modify|stat|cut|sort|uniq|head|tail|mount|id|who|last|which|whereis|type|file|"
     "service|query|command|date|time|ver|at|awk|sed|ss|su|kill|touch|users|groups|more|less|"
-    "uptime|whoami|hostname|env|export|source|exec|test|tr|wc|xargs|tee|diff|ln")
+    "uptime|whoami|hostname|env|export|source|exec|test|tr|wc|xargs|tee|diff|ln|"
+    "profiles|roles|auths|projects")
 _CMD_WEAK_RE = re.compile(r'^(?:sudo\s+)?(?:%s)\s' % _CMD_WEAK)
 _CMD_ARGS_RE = re.compile(r'(?:^|\s)(?:-{1,2}[A-Za-z]|/[A-Za-z?]|\||>|<|\./|\S+/\S+|\S*=\S*)')
 
@@ -222,9 +237,15 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
     r'substack|\[)',                                  # PAM
     r'^/[\w./*-]+:\S',                                # grep -H output
     r'^[\w-]+:[\w./-]+$',                             # system-db:local
-    r'^[\w*.,;-]+\.[\w*]+\s+[/@|-]',                  # syslog selector: auth.* /var/log/secure
+    r'^[\w*.,;-]+\.[\w*]+\s+[/@|!-]',                  # syslog selector: auth.* /var/log/secure
     r'^[A-Za-z][\w-]*\s+[\w@.-]+(?:,[\w@.-]+)+$',     # Ciphers a,b,c
     r'^\[?\.\.\.\]?\s*$',                             # ellipsis between output chunks
+    r'^set\s+[\w:.]+\s*=\s*\S+$',                    # Solaris /etc/system: set noexec_user_stack=1
+    r'^umask\s+[0-7]{3,4}$',                         # umask 077
+    r'^#[A-Z_][A-Z0-9_]*(?:=\S*)?$',                 # #LOCK_AFTER_RETRIES (a commented-out key)
+    r'^(?:block|pass)\s+(?:in|out|drop|return-\w+)\b[^.]*$',   # ipf/pf rules: block in log all
+    r'^[a-z]+(?: [a-z]+){1,3} = \S+$',                # audit condition = auditing
+    r'^(?:server|peer)\s+(?:\[[^\]\n]+\]|<[^>\n]+>|\S*\.\S+|\d\S*)(?:\s+(?:prefer|iburst|burst|\w+\s+\d+))*$',  # ntp.conf
     r'^\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S',   # column-aligned rows
 )]
 # A prose line that introduces command output / config text
@@ -251,8 +272,16 @@ _NAV_LEAD_WORDS = frozenset(
     'select navigate click go open choose expand double-click right-click in on from to under then '
     'and the using use at via see'.split())
 _CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
+# Compound-statement lines of a shell script. Several start with a prose word ("for", "if",
+# "set"), so a command block must recognise them explicitly to keep a script in one piece.
+_SHELL_KW_RE = re.compile(
+    r'^(?:(?:for|while|until)\b.*(?:\\|;\s*do|\bdo)|if\s+[\[(!].*|if\b.*;\s*then|elif\b.*|'
+    r'else|fi|done|then|do|esac|case\s.*\sin|set\s+--?(?:\s.*)?)$')
+# "..., this is a finding." closes a data block: it is the sentence that follows the example output
+_FINDING_RE = re.compile(r'(?i)\b(?:this is|is|not) a finding\b')
 
 # Text-block detection -------------------------------------------------------
+_POLICY_BULLET_RE = re.compile(r'^\s*[-*]\s+Policy (?:Name|State|Value)(?: \d+)?\s*:')
 _LIST_RE = re.compile(r'^\s*(?:[-*]\s+\S|Built-in\s)')
 _EVENT_RE = re.compile(r'\(Subcategory:\s|^\s*\d{4}\s+-\s+\S')
 _SAMPLE_RE = re.compile(r'Copyright \(c\) Microsoft Corporation|Microsoft \(R\)')
@@ -273,6 +302,7 @@ _PATH_START_RE = re.compile(
 _DEF_RE = re.compile(r'^\s*([A-Z][A-Za-z0-9 ()_/.-]{0,50}?):\s+\S')
 _DEF_KNOWN_RE = re.compile(
     r'(?i)^(?:registry (?:hive|path|key)|value (?:name|type|data)|type|value|setting|policy path|'
+    r'policy (?:name|state|value)(?: \d+)?|'
     r'subject|issuer|thumbprint|serial number|not before|not after|notafter|owner|group|path|'
     r'permissions|mode|status|state|start ?type|startup type|service name|display name|account|'
     r'name|version|command line)$')
@@ -301,6 +331,9 @@ _UNIX_PATH_RE = re.compile(
     r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?(?![\w])')
 _GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
 _CCI_RE = re.compile(r'\bCCI-\d+\b')
+_POLICY_PATH_RE = re.compile(
+    r'(Policy Path:\s*)([^\s*`\\\ue000\ue001][^\n*`\ue000\ue001]*?\\[^\n*`\ue000\ue001]*?)(\\?\.?\s*)$')
+_BROWSER_URL_RE = re.compile(r'(?<![\w`/])(?:chrome|edge|about)://[\w][\w./#?=&%-]*[\w/]')
 _NAV_RE = re.compile(r'\s+(?:->|\u2192|>>|>)\s+(?!\d)')
 
 
@@ -504,9 +537,12 @@ class MarkdownFormatter:
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
+        t = _POLICY_PATH_RE.sub(
+            lambda m: m.group(1) + mask.put('**%s**' % m.group(2)) + m.group(3), t)
         nav = bool(_NAV_RE.search(t))
         if nav:
             t = self._bold_nav_labels(t, mask)
+        t = mask.sub(_BROWSER_URL_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REG_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
@@ -722,9 +758,16 @@ class MarkdownFormatter:
             return self._cli
         if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s):
             return 'shell'
+        if _ABS_CMD_RE.match(s):
+            return 'shell'              # /usr/bin/zenity --text-info ...
         if _PS_CMDLET_RE.match(s):
             return 'powershell'
-        if _SQL_START_RE.match(s) and (s == 'GO' or s.rstrip().endswith(';') or len(s.split()) >= 2):
+        if s in ('SELECT', 'SELECT DISTINCT', 'SELECT TOP') or (
+                _SQL_START_RE.match(s) and (s == 'GO' or s.rstrip().endswith(';') or len(s.split()) >= 2)):
+            return 'sql'
+        if re.match(r"(?i)^print\s+(?:@|')", s):
+            return 'sql'                # PRINT @@version
+        if _SQL_PROC_RE.match(s) and (s.rstrip().endswith(';') or len(s.split()) >= 2):
             return 'sql'
         if s[0].islower() and not s.endswith(('.', '?', '!')):
             words = s.split()
@@ -747,6 +790,8 @@ class MarkdownFormatter:
                 return 'shell' if word in _STANDALONE else None
             if s[0].isupper() and word not in _WINDOWS_TOOLS:
                 return None
+            if toks[-1 if len(toks) == 2 else 1].endswith(':') and toks[0].lower() != 'sudo':
+                return None             # "pkg list: no packages matching ..." is output, not a command
             if self._looks_like_sentence(s) and not _CMD_ARGS_RE.search(s):
                 return None
             return 'shell'
@@ -820,6 +865,8 @@ class MarkdownFormatter:
                 continue                # skip blanks and lone "Or" / "And" between alternatives
             if _HEADING_RE.match(nxt) or nxt.strip() == '---':
                 return False
+            if command_fence and _CONNECTOR_RE.match(nxt):
+                return False            # "or" after a command is prose, not the command's output
             if command_fence:           # another command of the same kind, or its output, joins
                 if _STEP_RE.match(nxt.strip()):
                     return False
@@ -831,12 +878,14 @@ class MarkdownFormatter:
     def _continues(self, fence: str, line: str, prev: str, after_blank: bool = False) -> bool:
         if _STEP_RE.match(line.strip()):
             return False            # "c. Record the ..." is prose, whatever block is open
+        if _FINDING_RE.search(line) and fence != 'registry':
+            return False            # "or a shorter interval, this is a finding." is prose
         if fence == 'registry':
             return bool(_REG_CONT_RE.match(line))
         if fence == 'text':
             return self._text_continues(line, after_blank)
         if fence == 'sql':
-            return self._sql_continues(line)
+            return self._sql_continues(line, prev)
         return self._command_continues(line, prev)
 
     @staticmethod
@@ -858,6 +907,8 @@ class MarkdownFormatter:
         if not s or len(words) > 14 or s.endswith((':', '.', '?', '!')) or \
                 re.match(r'(?i)^(?:https?|ftp)://', s):
             return False
+        if _FINDING_RE.search(s):
+            return False
         if (s[0].isupper() and len(words) >= 4 and self._stops(s) >= 1
                 and not re.search(r'[\d=*:/\\|>]', s)):
             return False                # "Allow traffic within the same zone (intra-zone)"
@@ -878,6 +929,8 @@ class MarkdownFormatter:
         """A bullet that is a data entry; a bullet that is a full sentence stays prose."""
         if not _LIST_RE.match(line):
             return False
+        if _POLICY_BULLET_RE.match(line):
+            return True             # "- Policy Value: Must be set to an organization-approved ..."
         item = re.sub(r'^\s*[-*]\s+', '', line).strip()
         return not (len(item.split()) >= 6 and (item.endswith('.') or self._stops(item) >= 2))
 
@@ -893,7 +946,8 @@ class MarkdownFormatter:
         if line[0] in ' \t':
             return True
         if self._strong_block and not after_blank:      # announced output runs to the blank line
-            return not (_STRONG_STOP_RE.match(line.strip()) or _STEP_RE.match(line.strip()))
+            return not (_STRONG_STOP_RE.match(line.strip()) or _STEP_RE.match(line.strip())
+                        or _FINDING_RE.search(line))
         if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
                 or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
                 or self._is_acl(line) or self._is_definition(line, loose=True)
@@ -907,17 +961,32 @@ class MarkdownFormatter:
         return (not after_blank and len(s.split()) <= 8 and not s.endswith(('.', ':', '?', '!'))
                 and not _PROSE_RE.match(s) and not _STEP_RE.match(s))
 
-    @staticmethod
-    def _sql_continues(line: str) -> bool:
+    def _sql_continues(self, line: str, prev: str = '') -> bool:
+        """Keep a multi-line statement together: column lists, aliases, joins and conditions."""
         if line[0] in ' \t':
             return True
         s = line.strip()
-        return bool(_SQL_START_RE.match(s) or _SQL_CONT_RE.match(s))
+        if _SQL_START_RE.match(s) or _SQL_CONT_RE.match(s) or _SQL_PROC_RE.match(s):
+            return True
+        if _FINDING_RE.search(s) or _STEP_RE.match(s):
+            return False
+        p = prev.strip()
+        if _SQL_CONT_LOWER_RE.match(s) and _SQL_SYMBOL_RE.search(s) and self._stops(s) < 3:
+            return True                 # lower-case "and x = 1", "inner join t on ..."
+        if _PROSE_RE.match(s) or self._looks_like_sentence(s) or self._stops(s) >= 2:
+            return False
+        if _SQL_OPEN_END_RE.search(p) or (p and not p.endswith(';') and p != 'GO'):
+            return True                 # the statement is still open (no ";" / GO yet)
+        return False
 
     def _command_continues(self, line: str, prev: str) -> bool:
         s = line.strip()
+        if _CONNECTOR_RE.match(line):
+            return False            # a lone "or" / "and" between two commands is prose
         if line[0] in ' \t':
             return True
+        if _SHELL_KW_RE.match(s):
+            return True             # for/while/if/set/fi/done lines of a multi-line shell script
         if prev.rstrip().endswith(('\\', '|', '&', '&&', ',', '{', '(', '`')):
             return True
         if s[0] in '|&}){.-$/\\~[<>#"\'%@!;':
