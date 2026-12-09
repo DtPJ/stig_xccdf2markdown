@@ -127,7 +127,9 @@ _BLANK_RUN_RE = re.compile(r'\n{3,}')
 
 _CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
 
-_PROSE_RE = re.compile(r'(?i)^(?:%s):?(?:\s|$)' % PROSE_STARTERS)
+# A prose word on a line of its own is prose only for words that are never an output value
+# (`If`, `Note`, `Then`); `on`, `off`, `all`, `none` alone are command output.
+_PROSE_RE = re.compile(r'(?i)^(?:(?:%s):?\s|(?:if|or|and|but|then|else|note|see|also|example):?$)' % PROSE_STARTERS)
 # Enumerated steps in the rule text: "a. Open ...", "2. Determine ...", "(c) Record ...", "iv) ..."
 _STEP_RE = re.compile(
     r'^(?:(?:\(?[A-Za-z]|\d{1,2}|[ivxIVX]{1,4})[.)]\s+\S|Step\s+\d+\s*[:.)])')
@@ -161,7 +163,10 @@ _SQL_CONT_RE = re.compile(
     r'^(?:FROM|WHERE|JOIN|ON|AND|OR|ORDER|GROUP|HAVING|UNION|VALUES|INTO|AS|LEFT|RIGHT|INNER|'
     r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^[(),;]|^--|^/\*')
 
-_ABS_CMD_RE = re.compile(r'^/(?:usr|bin|sbin|opt|lib)/[\w./-]+\s+-{1,2}[A-Za-z]')
+_ABS_CMD_RE = re.compile(
+    r'^(?:/[\w./-]+\s+-{1,2}[A-Za-z]|'
+    r'/(?:usr/(?:local/)?(?:s?bin|libexec)|s?bin)/[\w.-]+\s+(?!(?:is|are|must|should|will|can|may|has|does|was|and|or|to|in|on|if|that|which|not)\b)\S)')
+_LOOP_HEAD_RE = re.compile(r'^(?:for|while|until)\b.*;\s*do\s*$')          # for x in ...; do
 _SHELL_PROMPT_RE = re.compile(r'^(?:\$\s+\S|#\s+\S|[A-Za-z]:\\[^>\s]*>\s*\S)')
 
 # Command names that are unambiguous enough to count as a command
@@ -217,6 +222,9 @@ _CISCO_SINGLE = frozenset(
     'telnet http netconf service control-plane vrf ipv4 ipv6 key keychain tcp lldp rsvp l2vpn mpls '
     'bgp ospf ospfv3 isis pim igmp mld msdp bfd cdp snmp tacacs radius multicast-routing lpts '
     'traffic-eng hostname clock domain'.split())
+_ADOC_MARK_RE = re.compile(r'^(?:\[(?:IMPORTANT|NOTE|WARNING|CAUTION|TIP)\]|={4,}|-{4,})$')
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_]\w*)['\"]?")
+_ADOC_SRC_RE = re.compile(r'^\[source(?:,\s*(\w+))?[^\]]*\]$')          # AsciiDoc leftovers: [source,bash] / ----
 _BANNER_RE = re.compile(r'(?i)\bbanner\s+(?:login|motd|exec|incoming)\s+(\S+)')
 _CISCO_CMD_RE = re.compile(
     r'^(?:show|configure terminal|conf t|interface|ip|ipv6|no|router|class-map|policy-map|'
@@ -262,6 +270,7 @@ _REG_CONT_RE = re.compile(
     r'\s*\*?\s*Type\s*:|\s*\*?\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|'
     r'\s*\*\s*Note\s*:|\s*0x[0-9A-Fa-f]+\b|\s*Windows Registry Editor Version)')
 _IOS_DOC_RE = re.compile(r'(?i)\b(?:cisco|ios|nx-os|arista|brocade|aruba)\b')
+_MOBILE_DOC_RE = re.compile(r'(?i)\b(?:apple|ipados|macos)\b')
 _NETWORK_DOC_RE = re.compile(
     r'(?i)\b(?:cisco|juniper|junos|router|switch|network device|ios|nx-os|arista|palo alto|'
     r'f5|firewall|brocade|aruba|infoblox)\b')
@@ -276,11 +285,13 @@ _CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
 # "set"), so a command block must recognise them explicitly to keep a script in one piece.
 _SHELL_KW_RE = re.compile(
     r'^(?:(?:for|while|until)\b.*(?:\\|;\s*do|\bdo)|if\s+[\[(!].*|if\b.*;\s*then|elif\b.*|'
-    r'else|fi|done|then|do|esac|case\s.*\sin|set\s+--?(?:\s.*)?)$')
+    r'else|fi|done|then|do|esac|break|continue|case\s.*\sin|set\s+--?(?:\s.*)?)$')
 # "..., this is a finding." closes a data block: it is the sentence that follows the example output
 _FINDING_RE = re.compile(r'(?i)\b(?:this is|is|not) a finding\b')
 
 # Text-block detection -------------------------------------------------------
+_CONF_HEADER_RE = re.compile(r'^#\s+TYPE\s+DATABASE\s+USER\b')          # pg_hba.conf column header
+_CONF_STANZA_RE = re.compile(r'^\s*(?:input|module|template|ruleset|action|global|main_queue)\(')  # rsyslog
 _POLICY_BULLET_RE = re.compile(r'^\s*[-*]\s+Policy (?:Name|State|Value)(?: \d+)?\s*:')
 _LIST_RE = re.compile(r'^\s*(?:[-*]\s+\S|Built-in\s)')
 _EVENT_RE = re.compile(r'\(Subcategory:\s|^\s*\d{4}\s+-\s+\S')
@@ -419,7 +430,8 @@ class MarkdownFormatter:
 
     def format(self, markdown: str) -> str:
         front_matter, body = self._split_front_matter(markdown)
-        self._network = bool(_NETWORK_DOC_RE.search(front_matter))
+        # Apple's iOS/iPadOS is not Cisco IOS: never treat those documents as network-device STIGs
+        self._network = bool(_NETWORK_DOC_RE.search(front_matter)) and not _MOBILE_DOC_RE.search(front_matter)
         self._cli = 'cisco-ios' if (not self._network or _IOS_DOC_RE.search(front_matter)) else 'shell'
         self._cli_roots = bool(_CLI_DOC_RE.search(front_matter))
         return front_matter + self.format_body(body)
@@ -432,8 +444,11 @@ class MarkdownFormatter:
         keep_next = False                   # a blank line was kept inside the block
         src_fence: Optional[Tuple[str, int]] = None   # fence that already existed in the source
         prev = ''
+        skip_to = -1
 
         for idx, line in enumerate(lines):
+            if idx <= skip_to:
+                continue
             # Fences already present in the source are copied through untouched.
             if src_fence is not None:
                 out.append(line)
@@ -477,6 +492,21 @@ class MarkdownFormatter:
                 out.append(line)
                 prev = line
                 continue
+
+            adoc = _ADOC_SRC_RE.match(stripped)
+            if adoc and idx + 1 < len(lines) and lines[idx + 1].strip() == '----':
+                end = next((j for j in range(idx + 2, len(lines)) if lines[j].strip() == '----'), None)
+                if end is not None:
+                    fence = self._close(out, fence)
+                    lang = 'shell' if (adoc.group(1) or '').lower() in ('bash', 'sh', 'zsh', 'shell') else 'text'
+                    out.append('```' + lang)
+                    out.extend(lines[idx + 2:end])
+                    out.append('```')
+                    skip_to = end
+                    self._expect_data = self._strong_data = False
+                    self._prev_prose = ''
+                    prev = ''
+                    continue
 
             if self._banner is not None and fence is not None:
                 if _STEP_RE.match(stripped) or (_CISCO_PROMPT_RE.match(stripped)
@@ -645,8 +675,15 @@ class MarkdownFormatter:
     def _track_banner(self, line: str) -> None:
         """A device banner is free text between two delimiters (banner login ^C ... ^C)."""
         if self._banner is not None:
-            if line.rstrip().endswith(self._banner):
+            if self._banner.startswith('\0'):          # heredoc: the delimiter stands alone
+                if line.strip() == self._banner[1:]:
+                    self._banner = None
+            elif line.rstrip().endswith(self._banner):
                 self._banner = None
+            return
+        h = _HEREDOC_RE.search(line)
+        if h and not line.lstrip().startswith('#'):
+            self._banner = '\0' + h.group(1)
             return
         m = _BANNER_RE.search(line)
         if m and m.group(1) not in line[m.end():]:
@@ -674,9 +711,17 @@ class MarkdownFormatter:
         inner = m.group(1).strip()
         if not inner or '`' in inner or _PH_OPEN in inner:
             return m.group(0)
+        # American style puts the comma/period inside the quote marks: "ping," -> **ping**,
+        tail = ''
+        if len(inner.split()) <= 3 and len(inner) > 1 and inner[-1] in ',;.' and inner[-2] not in ',;.':
+            core = inner[:-1].rstrip()
+            if core and (inner[-1] != '.' or '.' not in core):
+                inner, tail = core, m.group(1).strip()[-1]
         if self._command_type(inner, generic=False) or _PATHLIKE_RE.match(inner):
-            return '`%s`' % inner
-        return '**%s**' % inner
+            if tail == '.':
+                return '`%s`' % (inner + tail)      # a final period may belong to the command/path
+            return '`%s`%s' % (inner, tail)
+        return '**%s**%s' % (inner, tail)
 
     # --------------------------------------------------------- inline commands
 
@@ -758,8 +803,10 @@ class MarkdownFormatter:
             return self._cli
         if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s):
             return 'shell'
-        if _ABS_CMD_RE.match(s):
-            return 'shell'              # /usr/bin/zenity --text-info ...
+        if re.match(r'^[A-Za-z_]\w*=(?:\$\(|`)', s):
+            return 'shell'              # x=$(command ...)
+        if _ABS_CMD_RE.match(s) or _LOOP_HEAD_RE.match(s):
+            return 'shell'              # /usr/bin/zenity --text-info ... / for x in ...; do
         if _PS_CMDLET_RE.match(s):
             return 'powershell'
         if s in ('SELECT', 'SELECT DISTINCT', 'SELECT TOP') or (
@@ -816,17 +863,36 @@ class MarkdownFormatter:
     def _block_start(self, lines: List[str], idx: int, line: str) -> Optional[str]:
         if _REG_START_RE.match(line):
             return 'registry'
+        if _CONF_HEADER_RE.match(line.strip()) or (
+                line.lstrip().startswith('# ') and idx + 1 < len(lines)
+                and _CONF_STANZA_RE.match(lines[idx + 1])):
+            return 'text'           # a config-file comment (pg_hba.conf header, rsyslog stanza), not a prompt
         lang = self._command_type(line)
         if lang:
             return lang
         s = line.strip()
+        if _ADOC_MARK_RE.match(s):
+            return None             # AsciiDoc leftovers ([IMPORTANT], ====) are not data
         if (self._network and idx + 1 < len(lines) and lines[idx + 1].strip()
                 and lines[idx + 1][:1] in ' \t' and re.match(r'^[a-z][\w. -]*$', s)
                 and len(s.split()) <= 6 and self._stops(s) < 2):
             return self._cli            # a stanza header: the next line is indented
         if self._text_start(lines, idx, line):
+            if re.match(r'^[A-Za-z_]\w*=', s) and self._script_ahead(lines, idx):
+                return 'shell'      # total=0 / IFS=$'\\n' at the top of a script
             return 'text'
         return None
+
+    @staticmethod
+    def _script_ahead(lines: List[str], idx: int) -> bool:
+        """True if a shell loop/conditional or an absolute-path command follows within a few lines."""
+        for j in range(idx + 1, min(idx + 12, len(lines))):
+            t = lines[j].strip()
+            if _HEADING_RE.match(lines[j]) or t == '---':
+                return False
+            if _LOOP_HEAD_RE.match(t) or re.match(r'^(?:if\s+\[|done$|fi$)', t) or _ABS_CMD_RE.match(t):
+                return True
+        return False
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
         if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
@@ -871,7 +937,8 @@ class MarkdownFormatter:
                 if _STEP_RE.match(nxt.strip()):
                     return False
                 return (self._command_type(nxt) == fence or self._data_strict(nxt)
-                        or self._data_loose(nxt))
+                        or self._data_loose(nxt)
+                        or (fence == 'shell' and bool(_SHELL_KW_RE.match(nxt.strip()))))
             return self._continues(fence, nxt, '', after_blank=True)
         return False
 
@@ -909,6 +976,8 @@ class MarkdownFormatter:
             return False
         if _FINDING_RE.search(s):
             return False
+        if re.match(r'^\(\**[A-Za-z][^()=]*\)$', s):
+            return False                # "(Settings > Bluetooth)" is a GUI path in prose
         if (s[0].isupper() and len(words) >= 4 and self._stops(s) >= 1
                 and not re.search(r'[\d=*:/\\|>]', s)):
             return False                # "Allow traffic within the same zone (intra-zone)"
@@ -932,6 +1001,8 @@ class MarkdownFormatter:
         if _POLICY_BULLET_RE.match(line):
             return True             # "- Policy Value: Must be set to an organization-approved ..."
         item = re.sub(r'^\s*[-*]\s+', '', line).strip()
+        if len(item.split()) >= 4 and item.endswith((';', '; and', '; or', ', and', ', or')):
+            return False            # an item of a prose list: "- Transmits MD data to non-DOD servers;"
         return not (len(item.split()) >= 6 and (item.endswith('.') or self._stops(item) >= 2))
 
     @staticmethod
