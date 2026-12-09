@@ -31,8 +31,9 @@ KEYWORDS = [
 # Rendered as `code` only after "to", "is", "as", "=" or ":" (they are ordinary words otherwise)
 SOFT_KEYWORDS = ["true", "false", "Enabled", "Disabled", "Not Configured"]
 
+# Protocol names (Kerberos, NTLM) are deliberately NOT here: they are prose, not services.
 SERVICES = [
-    "LanManWorkstation", "LanmanServer", "TermService", "NTLM", "Kerberos", "sshd", "crond",
+    "LanManWorkstation", "LanmanServer", "TermService", "sshd", "crond",
     "rsyslogd", "auditd", "MSSQLSERVER", "SQLServerAgent", "SQLBrowser", "oracle", "tnslsnr",
     "listener", "pmon", "smon", "vmware-vpostgres", "sts", "vsphere-ui", "cap-lighttpd",
     "Kerberos Key Distribution Center",
@@ -79,7 +80,8 @@ EXECUTABLES = [
     "caspol.exe", "Mscorlib.dll", "dsa.msc", "domain.msc", "dssite.msc", "regedit", "secpol.msc",
     "lusrmgr.msc", "winver.exe", "compmgmt.msc", "eventvwr.msc", "certmgr.msc", "diskmgmt.msc",
     "icacls", "netsh", "bcdedit", "sqlcmd", "psql", "sqlplus", "auditpol", "setspn", "netdom",
-    "repadmin", "dcdiag", "ntdsutil",
+    "repadmin", "dcdiag", "ntdsutil", "dsquery", "dsget", "dsacls", "dsmod", "dsrm", "dsadd", "dsmove",
+    "nltest", "w32tm",
 ]
 
 # File extensions that mark a bare word as a file name (rendered as `code`)
@@ -250,6 +252,7 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^\[?\.\.\.\]?\s*$',                             # ellipsis between output chunks
     r'^set\s+[\w:.]+\s*=\s*\S+$',                    # Solaris /etc/system: set noexec_user_stack=1
     r'^umask\s+[0-7]{3,4}$',                         # umask 077
+    r'^[A-Za-z]\w*\s+\d+\s=\s\S.*$',                  # PrimaryGroupID 515 = Domain computers
     r'^#[A-Z_][A-Z0-9_]*(?:=\S*)?$',                 # #LOCK_AFTER_RETRIES (a commented-out key)
     r'^(?:block|pass)\s+(?:in|out|drop|return-\w+)\b[^.]*$',   # ipf/pf rules: block in log all
     r'^[a-z]+(?: [a-z]+){1,3} = \S+$',                # audit condition = auditing
@@ -280,6 +283,12 @@ _STRONG_STOP_RE = re.compile(
 _NAV_LEAD_WORDS = frozenset(
     'select navigate click go open choose expand double-click right-click in on from to under then '
     'and the using use at via see'.split())
+# Short unpunctuated entries of a list ("Change schema master", "Enterprise Admins (Users node)"). A UI action
+# verb or a connector at the start means an instruction/sentence instead.
+_ACTION_START_RE = re.compile(
+    r'(?i)^(?:select|click|open|enter|run|navigate|expand|double-click|right-click|verify|ensure|review|start|press|'
+    r'go|determine|ask|interview|if|for|to|from|in|on|the|a|an|this|these|that|note|see)\b')
+_PAREN_SENT_RE = re.compile(r'^\(.*\)$')
 _CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
 # Compound-statement lines of a shell script. Several start with a prose word ("for", "if",
 # "set"), so a command block must recognise them explicitly to keep a script in one piece.
@@ -342,6 +351,10 @@ _UNIX_PATH_RE = re.compile(
     r'(?:/[^\s,;"\'`()]*[^\s,;"\'`().:\]>])?(?![\w])')
 _GUID_RE = re.compile(r'\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b')
 _CCI_RE = re.compile(r'\bCCI-\d+\b')
+# "Select the Add button." -> "Select the **Add** button." (Title-Case element name, then its kind)
+_UI_ELEMENT_RE = re.compile(
+    r'\b((?:Select|Click|Choose|Press|Double-click|Right-click)\s+the\s+)([A-Z][\w/-]*(?:\s+[A-Z][\w/-]*)*)'
+    r'(\s+(?:buttons?|tab|menu|field|option|checkbox|check box|icon)\b)')
 _POLICY_PATH_RE = re.compile(
     r'(Policy Path:\s*)([^\s*`\\\ue000\ue001][^\n*`\ue000\ue001]*?\\[^\n*`\ue000\ue001]*?)(\\?\.?\s*)$')
 _BROWSER_URL_RE = re.compile(r'(?<![\w`/])(?:chrome|edge|about)://[\w][\w./#?=&%-]*[\w/]')
@@ -567,6 +580,7 @@ class MarkdownFormatter:
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
+        t = _UI_ELEMENT_RE.sub(lambda m: m.group(1) + mask.put('**%s**' % m.group(2)) + m.group(3), t)
         t = _POLICY_PATH_RE.sub(
             lambda m: m.group(1) + mask.put('**%s**' % m.group(2)) + m.group(3), t)
         nav = bool(_NAV_RE.search(t))
@@ -894,7 +908,27 @@ class MarkdownFormatter:
                 return True
         return False
 
+    @staticmethod
+    def _label_like(line: str) -> bool:
+        s = line.strip()
+        return (bool(s) and s[0].isupper() and len(s.split()) <= 8 and not s.endswith(('.', ':', ';', '?', '!', ','))
+                and not _ACTION_START_RE.match(s) and not _STEP_RE.match(s) and not _HEADING_RE.match(s)
+                and not s.startswith(('#', '```', '- ', '* ', '|', '<', '[')) and '  ' not in s)
+
+    @staticmethod
+    def _parenthetical_sentence(line: str) -> bool:
+        s = line.strip()
+        return bool(_PAREN_SENT_RE.match(s)) and len(s.split()) >= 5 and s.endswith(('.)', '!)', '?)'))
+
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
+        if self._parenthetical_sentence(line):
+            return False
+        if (self._expect_data and self._label_like(line) and idx + 2 < len(lines)
+                and self._label_like(lines[idx + 1]) and self._label_like(lines[idx + 2])):
+            return True     # an announced run of three or more list entries ("... must include:")
+        if (self._label_like(line) and idx + 3 < len(lines) and all(self._label_like(lines[idx + k]) for k in (1, 2, 3))
+                and not (idx > 0 and self._label_like(lines[idx - 1]))):
+            return True     # four or more consecutive list entries, even without an announcing colon
         if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
                 or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)
                 or self._data_strict(line)):
@@ -950,7 +984,7 @@ class MarkdownFormatter:
         if fence == 'registry':
             return bool(_REG_CONT_RE.match(line))
         if fence == 'text':
-            return self._text_continues(line, after_blank)
+            return self._text_continues(line, after_blank, prev)
         if fence == 'sql':
             return self._sql_continues(line, prev)
         return self._command_continues(line, prev)
@@ -1013,9 +1047,11 @@ class MarkdownFormatter:
         return bool(re.match(r'(?:Type|Inherited from|Principal|Applies to|Access)\s+-\s', s)
                     or not _PROSE_RE.match(s))
 
-    def _text_continues(self, line: str, after_blank: bool = False) -> bool:
+    def _text_continues(self, line: str, after_blank: bool = False, prev: str = '') -> bool:
         if line[0] in ' \t':
             return True
+        if self._parenthetical_sentence(line):
+            return False            # "(The 7th character controls anonymous access.)" is prose
         if self._strong_block and not after_blank:      # announced output runs to the blank line
             return not (_STRONG_STOP_RE.match(line.strip()) or _STEP_RE.match(line.strip())
                         or _FINDING_RE.search(line))
@@ -1029,6 +1065,8 @@ class MarkdownFormatter:
         # A short unfinished line directly under a listing is another entry ("Local administrator
         # account(s)"), but never after a blank line, where it is more likely a new paragraph.
         s = line.strip()
+        if not after_blank and prev and self._label_like(prev) and self._label_like(line):
+            return True             # another entry of a list of short labels, even if it starts with a verb
         return (not after_blank and len(s.split()) <= 8 and not s.endswith(('.', ':', '?', '!'))
                 and not _PROSE_RE.match(s) and not _STEP_RE.match(s))
 
