@@ -153,6 +153,16 @@ _PS_OTHER_RE = re.compile(
 _SQL_START_RE = re.compile(
     r'^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|EXEC|EXECUTE|USE|SHOW|'
     r'DESCRIBE|DECLARE|BEGIN|COMMIT|ROLLBACK|TRUNCATE|MERGE|WITH|SET|GO|RECONFIGURE|DBCC)\b')
+# Lower-case statements (Oracle STIGs): only with a lower-case first word and a SQL shape after it
+_SQL_LOWER_START_RE = re.compile(
+    r'^(?:select|insert\s+into|update|delete\s+from|create|alter|drop|grant|revoke|truncate|merge|with)\b'
+    r'(?!\s+(?:the|a|an|all|each|this|that|these|those|one|any|your|to|on|from|if|and|or|only|is|are|must|should)(?![\w.$#]))')
+_SQL_FOLLOW_RE = re.compile(r'^(?:from|where|set|values|into|and|order\s+by|group\s+by|union|minus|join|inner\s+join)\b')
+_SQLPLUS_RE = re.compile(
+    r'^(?:set\s+(?:pagesize|pages|linesize|lines|echo|feedback|heading|head|long|serveroutput|verify|timing|'
+    r'trimspool|termout|colsep|numwidth|space|sqlprompt|autotrace|define|wrap)\b|'
+    r'(?:column|col)\s+\S+\s+(?:format|for|heading|head)\b|spool\s+\S+|connect\s+(?:as\s+)?\S+|'
+    r'describe\s+\w+)')
 _SQL_PROC_RE = re.compile(r'^(?:sp|xp)_\w+\b')                # sp_configure 'x', 0;
 _SQL_CONT_LOWER_RE = re.compile(
     r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
@@ -163,7 +173,8 @@ _SQL_LOWER_RE = re.compile(
     r'(?i)^(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|use)\b.*;\s*$')
 _SQL_CONT_RE = re.compile(
     r'^(?:FROM|WHERE|JOIN|ON|AND|OR|ORDER|GROUP|HAVING|UNION|VALUES|INTO|AS|LEFT|RIGHT|INNER|'
-    r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^[(),;]|^--|^/\*')
+    r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^FOR\s+[A-Z_]{4,}\b|'
+    r'^[(),;]|^--|^/\*')
 
 _ABS_CMD_RE = re.compile(
     r'^(?:/[\w./-]+\s+-{1,2}[A-Za-z]|'
@@ -189,7 +200,7 @@ _CMD_STRONG = (
     "pfexec|pfedit|svcs|svcadm|svccfg|svcprop|inetadm|ipadm|dladm|ipf|ipfstat|ipfs|pfctl|logins|"
     "getent|auditconfig|auditreduce|praudit|roleadd|rolemod|roledel|userdel|zonename|zoneadm|"
     "zonecfg|zfs|zpool|coreadm|dumpadm|routeadm|cryptoadm|sxadm|virtinfo|eeprom|userattr|"
-    "pkg|bart|mkpwdict|projadd|newaliases|xauth|xhost|rmformat|umount|chgrp|nawk")
+    "chopt|pkg|bart|mkpwdict|projadd|newaliases|xauth|xhost|rmformat|umount|chgrp|nawk")
 _CMD_STRONG_RE = re.compile(r'(?i)^(?:sudo\s+)?(?:%s)(?=\s|$)' % _CMD_STRONG)
 _STANDALONE = {
     "getenforce", "sestatus", "uname", "lsmod", "ipconfig", "tasklist", "netstat", "dcdiag",
@@ -224,6 +235,11 @@ _CISCO_SINGLE = frozenset(
     'telnet http netconf service control-plane vrf ipv4 ipv6 key keychain tcp lldp rsvp l2vpn mpls '
     'bgp ospf ospfv3 isis pim igmp mld msdp bfd cdp snmp tacacs radius multicast-routing lpts '
     'traffic-eng hostname clock domain'.split())
+# The standard DoD Notice and Consent Banner is required verbatim, so it is fenced as literal text.
+_DOD_BANNER_START_RE = re.compile(r'^["\u201c]?You are accessing a U\.S\. Government \(USG\) Information System')
+_DOD_BANNER_BODY_RE = re.compile(r'^(?:-|By using this IS)')          # the paragraph and the "-The USG ..." conditions
+_OPEN_QUOTE_RE = re.compile(r'^[A-Za-z_]\w*="')          # bannerText="You are accessing ... (quote left open)
+_ADOC_BLOCK_RE = re.compile(r'^(?:\[(?:IMPORTANT|NOTE|WARNING|CAUTION|TIP)\]|={4,})$')
 _ADOC_MARK_RE = re.compile(r'^(?:\[(?:IMPORTANT|NOTE|WARNING|CAUTION|TIP)\]|={4,}|-{4,})$')
 _HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_]\w*)['\"]?")
 _ADOC_SRC_RE = re.compile(r'^\[source(?:,\s*(\w+))?[^\]]*\]$')          # AsciiDoc leftovers: [source,bash] / ----
@@ -252,6 +268,8 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^\[?\.\.\.\]?\s*$',                             # ellipsis between output chunks
     r'^set\s+[\w:.]+\s*=\s*\S+$',                    # Solaris /etc/system: set noexec_user_stack=1
     r'^umask\s+[0-7]{3,4}$',                         # umask 077
+    r'^\(\s*[A-Za-z_][\w$#]*\s*=.*$',                    # Oracle Net: (DESCRIPTION= / (ADDRESS=(PROTOCOL=tcp)...
+    r'^(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+(?:\s*,\s*(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+)*$',   # cipher-suite list
     r'^[A-Za-z]\w*\s+\d+\s=\s\S.*$',                  # PrimaryGroupID 515 = Domain computers
     r'^#[A-Z_][A-Z0-9_]*(?:=\S*)?$',                 # #LOCK_AFTER_RETRIES (a commented-out key)
     r'^(?:block|pass)\s+(?:in|out|drop|return-\w+)\b[^.]*$',   # ipf/pf rules: block in log all
@@ -265,6 +283,11 @@ _OUTPUT_INTRO_RE = re.compile(
     r'settings?|configuration|content|text)|example|as follows|as below|displayed)\b[^.]*:\s*$')
 
 # Registry detection ---------------------------------------------------------
+# A registry path alone on a line: HKLM\Software\Adobe\Acrobat Reader\DC\Installer (or the \Software\... tail under an empty
+# "Registry Path:"). Segments may hold spaces; the last segment may not.
+_REG_SEG = r'\\[^\\\s]+(?: [A-Z0-9][^\\\s]*){0,3}'          # \Segment (extra words must be capitalised)
+_REG_PATH_LINE_RE = re.compile(
+    r'^(?:(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)(?:%s)+|(?:%s){2,})\\?\s*$' % (_REG_SEG, _REG_SEG))
 _REG_START_RE = re.compile(
     r'^(?:Windows Registry Editor Version|\[HKEY_|\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|'
     r'\s*\*?\s*(?i:Value\s+Name)\s*:)')
@@ -334,13 +357,25 @@ _DEF_EXCLUDED_LABEL_RE = re.compile(
 _PH_OPEN, _PH_CLOSE = '\ue000', '\ue001'
 _PH_RE = re.compile('%s(\\d+)%s' % (_PH_OPEN, _PH_CLOSE))
 
+# "If the value for bProtectedMode is not set to ...": a registry value name in prose
+_VALUE_FOR_RE = re.compile(r'\b((?:[Tt]he )?[Vv]alue for )([A-Za-z][A-Za-z0-9_]*)(\s+(?:is|does|are)\b)')
+# TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: a cipher-suite identifier is code
+_ENV_PATH_RE = re.compile(r'(?<![\w`])\$[A-Z][A-Z0-9_]*(?:/[\w.*-]+)+')      # $ORACLE_HOME/network/admin
+_CIPHER_RE = re.compile(r'(?<![\w`])(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+(?![\w`])')
+_PLIST_TAG = r'</?(?:key|string|integer|real|array|dict|true|false|data|date|plist)(?:\s[^<>\n]*)?/?>'
+_PLIST_BOLD_RE = re.compile(r'\*\*(<[^*\n]*>)\*\*')      # **<key>x</key> <false/>**  (bold came from the XSLT)
+_PLIST_QUOTED_RE = re.compile(r'["\u201c](<[^"\u201c\u201d\n]*>)["\u201d]')   # "<key>x</key> <false/>"
+_PLIST_RE = re.compile(r'(?<![\w`])%s(?:(?:[\w.\-]{1,60}|\s)?%s)*' % (_PLIST_TAG, _PLIST_TAG))
 _EXISTING_SPANS_RE = re.compile(
     r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|https?://[^\s)>\]]+')
 _QUOTED_RE = re.compile(r'["\u201c]([^"\u201c\u201d\n]{1,200})["\u201d]')
 _QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
 _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
 _REG_PATH_RE = re.compile(
-    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
+    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)'
+    # intermediate segments may hold spaces when the extra words are capitalised ("Acrobat Reader")
+    r'(?:\\[^\\\s,;"\'`]+(?: [A-Z0-9][^\\\s,;"\'`]*)*(?=\\))*'
+    r'\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
 _WIN_PATH_RE = re.compile(
     r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)'
     r'(?:[\w.$%@{}#+()-]+(?: [\w.$%@{}#+()-]+){0,3}\\)*'
@@ -521,6 +556,55 @@ class MarkdownFormatter:
                     prev = ''
                     continue
 
+            if _DOD_BANNER_START_RE.match(stripped):
+                # the banner runs over the opening paragraph, "By using this IS ..." and the "-" conditions (blank
+                # lines between them allowed); it ends at the last of those, before the first other non-blank line
+                end = idx
+                for k in range(idx + 1, min(idx + 40, len(lines))):
+                    t = lines[k].strip()
+                    if not t:
+                        continue
+                    if not _DOD_BANNER_BODY_RE.match(t):
+                        break
+                    end = k
+                if end > idx:
+                    fence = self._close(out, fence)
+                    out.append('```text')
+                    out.extend(lines[idx:end + 1])
+                    out.append('```')
+                    skip_to = end
+                    self._expect_data = self._strong_data = False
+                    self._prev_prose = ''
+                    prev = ''
+                    continue
+
+            if _OPEN_QUOTE_RE.match(line) and line.count('"') % 2 == 1:
+                end = next((j for j in range(idx + 1, min(idx + 80, len(lines)))
+                            if lines[j].count('"') % 2 == 1 and lines[j].rstrip().endswith('"')
+                            and not _HEADING_RE.match(lines[j])), None)
+                if end is not None:
+                    # a shell string assignment that spans paragraphs (a banner): keep it as one block,
+                    # together with the command that uses it
+                    fence = self._close(out, fence)
+                    out.append('```shell')
+                    out.extend(lines[idx:end + 1])
+                    j = end + 1
+                    k = j
+                    while k < len(lines) and not lines[k].strip():
+                        k += 1
+                    if k < len(lines) and self._command_type(lines[k]) == 'shell' and k - j <= 2:
+                        out.extend(lines[j:k])
+                        while k < len(lines) and lines[k].strip() and self._command_type(lines[k]) == 'shell':
+                            out.append(lines[k])
+                            k += 1
+                        end = k - 1
+                    out.append('```')
+                    skip_to = end
+                    self._expect_data = self._strong_data = False
+                    self._prev_prose = ''
+                    prev = ''
+                    continue
+
             if self._banner is not None and fence is not None:
                 if _STEP_RE.match(stripped) or (_CISCO_PROMPT_RE.match(stripped)
                                                 and '(' in stripped.split('#')[0]):
@@ -555,12 +639,16 @@ class MarkdownFormatter:
                 if forced or self._continues(fence, line, prev):
                     out.append(line)
                     self._track_banner(line)
+                    if fence == 'shell' and line.strip().startswith('SQL>'):
+                        self._in_sqlplus = True
                     prev = line
                     continue
                 fence = self._close(out, fence)
 
             line = line.replace('\u2026', '...')
             fence = self._process_line(lines, idx, line, out)
+            if fence == 'shell' and line.strip().startswith('SQL>'):
+                self._in_sqlplus = True
             prev = line
 
         self._close(out, fence)
@@ -576,7 +664,11 @@ class MarkdownFormatter:
 
         mask = _Masker()
         t = line
+        t = _PLIST_BOLD_RE.sub(lambda m: mask.put('`%s`' % m.group(1).strip()), t)
+        t = _PLIST_QUOTED_RE.sub(
+            lambda m: mask.put('`%s`' % m.group(1).strip()) if _PLIST_RE.search(m.group(1)) else m.group(0), t)
         t = mask.sub(_EXISTING_SPANS_RE, lambda m: m.group(0), t)
+        t = mask.sub(_PLIST_RE, lambda m: '`%s`' % m.group(0).strip(), t)
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
@@ -586,6 +678,10 @@ class MarkdownFormatter:
         nav = bool(_NAV_RE.search(t))
         if nav:
             t = self._bold_nav_labels(t, mask)
+        t = mask.sub(_VALUE_FOR_RE,
+                     lambda m: m.group(1) + ('`%s`' % m.group(2) if re.search(r'[A-Z]', m.group(2)[1:]) else m.group(2)) + m.group(3), t)
+        t = mask.sub(_CIPHER_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_BROWSER_URL_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REG_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
@@ -676,6 +772,7 @@ class MarkdownFormatter:
         return None
 
     def _close(self, out: List[str], fence: Optional[str]) -> Optional[str]:
+        self._in_sqlplus = False
         self._strong_block = False
         self._banner = None
         if fence is not None:
@@ -819,6 +916,8 @@ class MarkdownFormatter:
             return 'shell'
         if re.match(r'^[A-Za-z_]\w*=(?:\$\(|`)', s):
             return 'shell'              # x=$(command ...)
+        if re.match(r'^set\s+[A-Z_][A-Z0-9_]*=\s*\S', s):
+            return 'shell'              # cmd.exe: set JAVA_OPTIONS=-Dx=y %JAVA_OPTIONS%
         if _ABS_CMD_RE.match(s) or _LOOP_HEAD_RE.match(s):
             return 'shell'              # /usr/bin/zenity --text-info ... / for x in ...; do
         if _PS_CMDLET_RE.match(s):
@@ -828,6 +927,8 @@ class MarkdownFormatter:
             return 'sql'
         if re.match(r"(?i)^print\s+(?:@|')", s):
             return 'sql'                # PRINT @@version
+        if _SQLPLUS_RE.match(s) and not s.endswith('.'):
+            return 'sql'                # SQL*Plus: set linesize 130 / column x format a20 / spool f.txt
         if _SQL_PROC_RE.match(s) and (s.rstrip().endswith(';') or len(s.split()) >= 2):
             return 'sql'
         if s[0].islower() and not s.endswith(('.', '?', '!')):
@@ -875,8 +976,10 @@ class MarkdownFormatter:
     # ----------------------------------------------------------- block starts
 
     def _block_start(self, lines: List[str], idx: int, line: str) -> Optional[str]:
-        if _REG_START_RE.match(line):
+        if _REG_START_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()):
             return 'registry'
+        if _SQL_LOWER_START_RE.match(line.strip()) and self._sql_ahead(lines, idx):
+            return 'sql'
         if _CONF_HEADER_RE.match(line.strip()) or (
                 line.lstrip().startswith('# ') and idx + 1 < len(lines)
                 and _CONF_STANZA_RE.match(lines[idx + 1])):
@@ -896,6 +999,19 @@ class MarkdownFormatter:
                 return 'shell'      # total=0 / IFS=$'\\n' at the top of a script
             return 'text'
         return None
+
+    @staticmethod
+    def _sql_ahead(lines: List[str], idx: int) -> bool:
+        """A lower-case `select ...` is SQL when it ends in `;` or a FROM/WHERE/... line follows."""
+        if lines[idx].rstrip().endswith(';'):
+            return True
+        for j in range(idx + 1, min(idx + 12, len(lines))):
+            t = lines[j].strip()
+            if _HEADING_RE.match(lines[j]):
+                return False
+            if _SQL_FOLLOW_RE.match(t) or t.endswith(';'):
+                return True
+        return False
 
     @staticmethod
     def _script_ahead(lines: List[str], idx: int) -> bool:
@@ -947,6 +1063,8 @@ class MarkdownFormatter:
             return False
         if _DEF_KNOWN_RE.match(label):          # "Type", "Value", ... beat the prose-starter list
             return True
+        if re.search(r'\s(?:is|are|was|were|must|should|will|can|may|has|have)\s', label):
+            return False            # "National Security System is defined as: ..." is a sentence, not a label
         if _DEF_EXCLUDED_LABEL_RE.match(label):
             return False
         if loose:
@@ -979,10 +1097,12 @@ class MarkdownFormatter:
     def _continues(self, fence: str, line: str, prev: str, after_blank: bool = False) -> bool:
         if _STEP_RE.match(line.strip()):
             return False            # "c. Record the ..." is prose, whatever block is open
+        if _ADOC_BLOCK_RE.match(line.strip()):
+            return False            # AsciiDoc "====" / "[NOTE]" end a block (they may be indented)
         if _FINDING_RE.search(line) and fence != 'registry':
             return False            # "or a shorter interval, this is a finding." is prose
         if fence == 'registry':
-            return bool(_REG_CONT_RE.match(line))
+            return bool(_REG_CONT_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()))
         if fence == 'text':
             return self._text_continues(line, after_blank, prev)
         if fence == 'sql':
@@ -999,7 +1119,7 @@ class MarkdownFormatter:
         if re.match(r'(?i)^[a-z][a-z0-9+.-]*://', s):
             return False
         return (bool(s) and len(s) < 2000 and any(r.match(s) for r in _DATA_STRICT_RES)
-                and MarkdownFormatter._stops(s) < 4)
+                and (MarkdownFormatter._stops(s) < 4 or ' ' not in s))   # a long comma list has no spaces
 
     def _data_loose(self, line: str) -> bool:
         """A short line that is not prose; only trusted right after a line ending in ':'."""
@@ -1010,6 +1130,8 @@ class MarkdownFormatter:
             return False
         if _FINDING_RE.search(s):
             return False
+        if re.match(r'^[A-Z][A-Za-z ]{2,20}:\s+(?:https?|ftp)://', s):
+            return False                # "Reference: https://..." is a citation, not data
         if re.match(r'^\(\**[A-Za-z][^()=]*\)$', s):
             return False                # "(Settings > Bluetooth)" is a GUI path in prose
         if (s[0].isupper() and len(words) >= 4 and self._stops(s) >= 1
@@ -1037,6 +1159,12 @@ class MarkdownFormatter:
         item = re.sub(r'^\s*[-*]\s+', '', line).strip()
         if len(item.split()) >= 4 and item.endswith((';', '; and', '; or', ', and', ', or')):
             return False            # an item of a prose list: "- Transmits MD data to non-DOD servers;"
+        if _PROSE_RE.match(item):
+            return False            # "- Click "OK"." / "- Verify the settings": an instruction, not data
+        words = item.split()
+        if (len(words) >= 4 and item.endswith('.') and item[:1].isupper()
+                and sum(1 for w in words[1:] if w[:1].islower()) >= 2):
+            return False            # "- Only required services are enabled.": a sentence (a Title Case name is data)
         return not (len(item.split()) >= 6 and (item.endswith('.') or self._stops(item) >= 2))
 
     @staticmethod
@@ -1080,8 +1208,24 @@ class MarkdownFormatter:
         if _FINDING_RE.search(s) or _STEP_RE.match(s):
             return False
         p = prev.strip()
-        if _SQL_CONT_LOWER_RE.match(s) and _SQL_SYMBOL_RE.search(s) and self._stops(s) < 3:
-            return True                 # lower-case "and x = 1", "inner join t on ..."
+        if _CONNECTOR_RE.match(line) or s.endswith(':'):
+            return False                # "or" / "or the following SQL query:" lead into the next listing: prose
+        if _SQL_LOWER_START_RE.match(s) or _SQLPLUS_RE.match(s):
+            return True                 # the next lower-case statement / SQL*Plus command of the same listing
+        if s in ('...', '\u2026') or re.match(r'(?i)^(?:if|while)\s*\(', s):
+            return True                 # T-SQL "If (...)" / "While (...)" and an elided "..." line inside a listing
+        if p and not p.endswith(';') and re.match(r'^\[\s*(?:AND|OR|WHERE|ORDER)\b', s):
+            return True                 # "[AND PROFILE NOT IN (<list>)]": an optional clause of the query
+        if self._parenthetical_sentence(s):
+            return False
+        open_stmt = bool(p) and not p.endswith((';', '/')) and p != 'GO'
+        if s == '/' and open_stmt:
+            return True                 # SQL*Plus run terminator
+        if (_SQL_CONT_LOWER_RE.match(s) and not s.endswith('.')
+                and ((open_stmt and not _FINDING_RE.search(s)) or (_SQL_SYMBOL_RE.search(s) and self._stops(s) < 3))):
+            return True                 # lower-case "and x = 1", "from t", "inner join t on ..."
+        if _SQL_OPEN_END_RE.search(p) and not s.endswith('.') and not self._looks_like_sentence(s):
+            return True                 # after a trailing "," / "(" / keyword the statement goes on, however punctuated
         if _PROSE_RE.match(s) or self._looks_like_sentence(s) or self._stops(s) >= 2:
             return False
         if _SQL_OPEN_END_RE.search(p) or (p and not p.endswith(';') and p != 'GO'):
@@ -1090,6 +1234,14 @@ class MarkdownFormatter:
 
     def _command_continues(self, line: str, prev: str) -> bool:
         s = line.strip()
+        if s.startswith('SQL>'):
+            self._in_sqlplus = True
+        elif getattr(self, '_in_sqlplus', False):
+            p = prev.strip()
+            if (p and not p.endswith(';') and not _FINDING_RE.search(s) and not _STEP_RE.match(s)
+                    and (_SQL_CONT_RE.match(s) or _SQL_CONT_LOWER_RE.match(s) or not _PROSE_RE.match(s))
+                    and not s.endswith('.')):
+                return True         # the SQL statement typed after "SQL>" is still open
         if _CONNECTOR_RE.match(line):
             return False            # a lone "or" / "and" between two commands is prose
         if line[0] in ' \t':
