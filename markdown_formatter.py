@@ -114,7 +114,7 @@ PROSE_STARTERS = (
     "which|that|without|at|by|per|please|important|caution|result|results|finding|ask|"
     "obtain|determine|identify|locate|document|confirm|click|choose|expand|double-click|"
     "right-click|press|go|log|sign|start|stop|restart|apply|remove|disable|enable|edit|change|"
-    "insert|append|uncomment|replace|modify|search|delete|launch|browse"
+    "insert|append|uncomment|replace|modify|search|delete|launch|browse|install"
 )
 
 MAX_INLINE_LEN = 4000          # lines longer than this are left untouched (safety valve)
@@ -163,6 +163,11 @@ _SQLPLUS_RE = re.compile(
     r'trimspool|termout|colsep|numwidth|space|sqlprompt|autotrace|define|wrap)\b|'
     r'(?:column|col)\s+\S+\s+(?:format|for|heading|head)\b|spool\s+\S+|connect\s+(?:as\s+)?\S+|'
     r'describe\s+\w+)')
+_PY_IMPORT_RE = re.compile(r'^(?:import\s+\w+(?:\s*,\s*\w+)*|from\s+\w+\s+import\s+[\w., *]+)$')
+# an unindented sentence ends a Python script ("Run the script with ...", "Schedule the cron ...")
+_PY_PROSE_RE = re.compile(r'^[A-Z][a-z]+\s+[a-z]+\b.*[.:]$')
+_PY_CODE_RE = re.compile(
+    r'^\s*(?:def\s+\w+\(|class\s+\w+|(?:if|elif|else|for|while|try|except|with)\b.*:\s*$|print\(|[\w.]+\s*=\s*\S|os\.\w+\(|sys\.\w+|exit\(\)|return\b)')
 _SQL_PROC_RE = re.compile(r'^(?:sp|xp)_\w+\b')                # sp_configure 'x', 0;
 _SQL_CONT_LOWER_RE = re.compile(
     r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
@@ -179,6 +184,14 @@ _SQL_CONT_RE = re.compile(
 _ABS_CMD_RE = re.compile(
     r'^(?:/[\w./-]+\s+-{1,2}[A-Za-z]|'
     r'/(?:usr/(?:local/)?(?:s?bin|libexec)|s?bin)/[\w.-]+\s+(?!(?:is|are|must|should|will|can|may|has|does|was|and|or|to|in|on|if|that|which|not)\b)\S)')
+_DOCKER_CMD_RE = re.compile(
+    r'^(?:docker(?:-compose)?\s+(?:ps|inspect|info|swarm|node|exec|run|images?|network|volume|service|stack|container|version|'
+    r'login|logout|pull|push|build|history|diff|top|stats|logs|port|cp|rm|rmi|stop|start|restart|kill|pause|unpause|create|'
+    r'events|export|import|load|save|tag|commit|attach|wait|plugin|secret|config|context|trust|system|manifest|search|update|rename)\b|'
+    r'dockerd\b|curl\s+(?:-|https?://)|kubectl\s+\w+|nginx\s+-[A-Za-z]|(?:sudo\s+)?python3?\s+(?:-[cm]\b|[\w./-]+\.py\b)|'
+    r'(?:sudo\s+)?vi\s+[$/~.][\w$/.~{}-]*$)')
+_LABEL_CMD_RE = re.compile(r'^([A-Z][A-Za-z ]{1,15}):\s+((?:curl|docker|kubectl)\s\S.*)$')   # Add: curl -sk ...
+_ONELINE_LOOP_RE = re.compile(r'^(?:for|while)\b.*;\s*do\b.*\bdone\b')                 # for i in $(...); do ...; done
 _LOOP_HEAD_RE = re.compile(r'^(?:for|while|until)\b.*;\s*do\s*$')          # for x in ...; do
 _SHELL_PROMPT_RE = re.compile(r'^(?:\$\s+\S|#\s+\S|[A-Za-z]:\\[^>\s]*>\s*\S)')
 
@@ -236,11 +249,27 @@ _CISCO_SINGLE = frozenset(
     'bgp ospf ospfv3 isis pim igmp mld msdp bfd cdp snmp tacacs radius multicast-routing lpts '
     'traffic-eng hostname clock domain'.split())
 # The standard DoD Notice and Consent Banner is required verbatim, so it is fenced as literal text.
-_DOD_BANNER_START_RE = re.compile(r'^["\u201c]?You are accessing a U\.S\. Government \(USG\) Information System')
-_DOD_BANNER_BODY_RE = re.compile(r'^(?:-|By using this IS)')          # the paragraph and the "-The USG ..." conditions
+_DOD_BANNER_START_RE = re.compile(
+    r'^(?:["\u201c]?You are accessing a U\.S\. Government \(USG\) Information System|'
+    r'By using this IS \(which includes any device attached to this IS\), you consent to the following conditions:?$)')
+_DOD_BANNER_BODY_RE = re.compile(
+    r'^(?:-|By using this IS|The USG routinely intercepts|At any time, the USG may inspect|'
+    r'Communications using, or data stored on, this IS|This IS includes security measures|Notwithstanding the above, using this IS)')          # the paragraph and the "-The USG ..." conditions
 _OPEN_QUOTE_RE = re.compile(r'^[A-Za-z_]\w*="')          # bannerText="You are accessing ... (quote left open)
 _ADOC_BLOCK_RE = re.compile(r'^(?:\[(?:IMPORTANT|NOTE|WARNING|CAUTION|TIP)\]|={4,})$')
 _ADOC_MARK_RE = re.compile(r'^(?:\[(?:IMPORTANT|NOTE|WARNING|CAUTION|TIP)\]|={4,}|-{4,})$')
+_UNESC_QUOTE_RE = re.compile(r'(?<!\\)"')
+
+
+def _opens_long_quote(line: str) -> bool:
+    """True for `set buffer "You are accessing ...` : an odd quote that opens a long string (40+ characters follow it,
+    after a space, `=` or `(`). `awk -F'"' ...` or a stray trailing quote in sample output does not count."""
+    quotes = [m.start() for m in _UNESC_QUOTE_RE.finditer(line)]
+    if len(quotes) % 2 == 0:
+        return False
+    q = quotes[-1]
+    return (q == 0 or line[q - 1] in ' \t=(') and len(line) - q - 1 >= 40
+
 _HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_]\w*)['\"]?")
 _ADOC_SRC_RE = re.compile(r'^\[source(?:,\s*(\w+))?[^\]]*\]$')          # AsciiDoc leftovers: [source,bash] / ----
 _BANNER_RE = re.compile(r'(?i)\bbanner\s+(?:login|motd|exec|incoming)\s+(\S+)')
@@ -268,6 +297,7 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^\[?\.\.\.\]?\s*$',                             # ellipsis between output chunks
     r'^set\s+[\w:.]+\s*=\s*\S+$',                    # Solaris /etc/system: set noexec_user_stack=1
     r'^umask\s+[0-7]{3,4}$',                         # umask 077
+    r'^set\s+[a-z]+(?:-[a-z0-9]+)+(?:\s+\S.*)?$',        # FortiOS: set admin-concurrent disable
     r'^\(\s*[A-Za-z_][\w$#]*\s*=.*$',                    # Oracle Net: (DESCRIPTION= / (ADDRESS=(PROTOCOL=tcp)...
     r'^(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+(?:\s*,\s*(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+)*$',   # cipher-suite list
     r'^[A-Za-z]\w*\s+\d+\s=\s\S.*$',                  # PrimaryGroupID 515 = Domain computers
@@ -541,6 +571,13 @@ class MarkdownFormatter:
                 prev = line
                 continue
 
+            lc = _LABEL_CMD_RE.match(stripped)
+            if lc and _DOCKER_CMD_RE.match(lc.group(2)):
+                fence = self._close(out, fence)
+                out.append(lc.group(1) + ':')       # "Add: curl ...": the label stays prose, the command is fenced
+                out.append('')
+                line = lines[idx] = lc.group(2)
+                stripped = line.strip()
             adoc = _ADOC_SRC_RE.match(stripped)
             if adoc and idx + 1 < len(lines) and lines[idx + 1].strip() == '----':
                 end = next((j for j in range(idx + 2, len(lines)) if lines[j].strip() == '----'), None)
@@ -556,7 +593,7 @@ class MarkdownFormatter:
                     prev = ''
                     continue
 
-            if _DOD_BANNER_START_RE.match(stripped):
+            if self._banner is None and _DOD_BANNER_START_RE.match(stripped):
                 # the banner runs over the opening paragraph, "By using this IS ..." and the "-" conditions (blank
                 # lines between them allowed); it ends at the last of those, before the first other non-blank line
                 end = idx
@@ -578,7 +615,7 @@ class MarkdownFormatter:
                     prev = ''
                     continue
 
-            if _OPEN_QUOTE_RE.match(line) and line.count('"') % 2 == 1:
+            if self._banner is None and _OPEN_QUOTE_RE.match(line) and line.count('"') % 2 == 1:
                 end = next((j for j in range(idx + 1, min(idx + 80, len(lines)))
                             if lines[j].count('"') % 2 == 1 and lines[j].rstrip().endswith('"')
                             and not _HEADING_RE.match(lines[j])), None)
@@ -606,12 +643,12 @@ class MarkdownFormatter:
                     continue
 
             if self._banner is not None and fence is not None:
-                if _STEP_RE.match(stripped) or (_CISCO_PROMPT_RE.match(stripped)
-                                                and '(' in stripped.split('#')[0]):
+                if (_STEP_RE.match(stripped) or _HEADING_RE.match(line) or stripped == '---'
+                        or (_CISCO_PROMPT_RE.match(stripped) and '(' in stripped.split('#')[0])):
                     self._banner = None     # the banner was never closed in the text
                 else:
                     out.append(line)        # banner text (blank lines included) runs to its delimiter
-                    self._track_banner(line)
+                    self._track_banner(line, fence)
                     prev = line
                     continue
 
@@ -638,7 +675,7 @@ class MarkdownFormatter:
                 forced, keep_next = keep_next, False
                 if forced or self._continues(fence, line, prev):
                     out.append(line)
-                    self._track_banner(line)
+                    self._track_banner(line, fence)
                     if fence == 'shell' and line.strip().startswith('SQL>'):
                         self._in_sqlplus = True
                     prev = line
@@ -761,7 +798,7 @@ class MarkdownFormatter:
             self._expect_data = self._strong_data = False
             self._prev_prose = ''
             out.append(line)
-            self._track_banner(line)
+            self._track_banner(line, lang)
             return lang
 
         text = line.strip()
@@ -783,10 +820,13 @@ class MarkdownFormatter:
             out.append('```')
         return None
 
-    def _track_banner(self, line: str) -> None:
+    def _track_banner(self, line: str, fence: Optional[str] = None) -> None:
         """A device banner is free text between two delimiters (banner login ^C ... ^C)."""
         if self._banner is not None:
-            if self._banner.startswith('\0'):          # heredoc: the delimiter stands alone
+            if self._banner == '\0"':                  # an open double quote: runs to the line that closes it
+                if len(_UNESC_QUOTE_RE.findall(line)) % 2 == 1:
+                    self._banner = None
+            elif self._banner.startswith('\0'):        # heredoc: the delimiter stands alone
                 if line.strip() == self._banner[1:]:
                     self._banner = None
             elif line.rstrip().endswith(self._banner):
@@ -799,6 +839,9 @@ class MarkdownFormatter:
         m = _BANNER_RE.search(line)
         if m and m.group(1) not in line[m.end():]:
             self._banner = m.group(1)
+            return
+        if fence in ('shell', 'cisco-ios') and _opens_long_quote(line):
+            self._banner = '\0"'        # set buffer "You are accessing ... (the quote closes paragraphs later)
 
     @staticmethod
     def _unquote_body(out: List[str], start: int) -> None:
@@ -918,6 +961,8 @@ class MarkdownFormatter:
             return 'shell'              # x=$(command ...)
         if re.match(r'^set\s+[A-Z_][A-Z0-9_]*=\s*\S', s):
             return 'shell'              # cmd.exe: set JAVA_OPTIONS=-Dx=y %JAVA_OPTIONS%
+        if _DOCKER_CMD_RE.match(s) or _ONELINE_LOOP_RE.match(s):
+            return 'shell'              # docker ps ... / curl -sk ... / for i in ...; do ...; done
         if _ABS_CMD_RE.match(s) or _LOOP_HEAD_RE.match(s):
             return 'shell'              # /usr/bin/zenity --text-info ... / for x in ...; do
         if _PS_CMDLET_RE.match(s):
@@ -980,6 +1025,8 @@ class MarkdownFormatter:
             return 'registry'
         if _SQL_LOWER_START_RE.match(line.strip()) and self._sql_ahead(lines, idx):
             return 'sql'
+        if _PY_IMPORT_RE.match(line.strip()) and any(_PY_CODE_RE.match(t) for t in lines[idx + 1:idx + 14]):
+            return 'python'          # a Python script pasted into the rule text
         if _CONF_HEADER_RE.match(line.strip()) or (
                 line.lstrip().startswith('# ') and idx + 1 < len(lines)
                 and _CONF_STANZA_RE.match(lines[idx + 1])):
@@ -1076,6 +1123,11 @@ class MarkdownFormatter:
 
     def _blank_continues(self, fence: str, lines: List[str], idx: int) -> bool:
         """True if the next non-blank line (after up to 3 blanks) continues the open block."""
+        if fence == 'python':       # blank lines are part of a script; it ends at a step marker, heading or prose sentence
+            for j in range(idx + 1, min(idx + 8, len(lines))):
+                if lines[j].strip():
+                    return self._continues('python', lines[j], '')
+            return False
         command_fence = fence in ('powershell', 'shell', 'sql', 'cisco-ios')
         for j in range(idx + 1, min(idx + 8, len(lines))):
             nxt = lines[j]
@@ -1107,6 +1159,8 @@ class MarkdownFormatter:
             return self._text_continues(line, after_blank, prev)
         if fence == 'sql':
             return self._sql_continues(line, prev)
+        if fence == 'python':
+            return not (re.match(r'^#{3,6}\s', line) or (line[:1] not in ' \t' and _PY_PROSE_RE.match(line.strip())))
         return self._command_continues(line, prev)
 
     @staticmethod
@@ -1234,6 +1288,9 @@ class MarkdownFormatter:
 
     def _command_continues(self, line: str, prev: str) -> bool:
         s = line.strip()
+        if (re.match(r'^(?:set|unset|append|select)\s+[\w-]+(?:\s+(?!(?:the|a|an|up|to|this|all)\b)\S.*)?$|^(?:edit\s+\S.*|next|end|config\s+\w[\w -]*)$', s)
+                and re.match(r'^(?:config|set|unset|edit|next|append|select)\b', prev.strip())):
+            return True             # FortiOS: config system global / set x y / end
         if s.startswith('SQL>'):
             self._in_sqlplus = True
         elif getattr(self, '_in_sqlplus', False):
