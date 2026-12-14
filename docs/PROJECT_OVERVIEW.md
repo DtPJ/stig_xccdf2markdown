@@ -76,7 +76,7 @@ This tool is designed for security professionals, system administrators, and com
    │   ├── Click pages 1-10
    │   ├── Use "»" for 11-20, 21-30, etc.
    │   └── Continue until no new content
-   └── Collect all STIG.zip URLs
+   └── Collect all STIG.zip and SRG.zip URLs
 
 3. Download phase
    ├── Create session with cookies
@@ -162,7 +162,7 @@ This tool is designed for security professionals, system administrators, and com
 ### Metrics Tracked
 - Pages processed during scraping
 - Download buttons analyzed
-- STIG.zip files matched
+- STIG/SRG ZIP files matched
 - Successful/failed downloads
 - XML files found and processed
 - Conversion success rate
