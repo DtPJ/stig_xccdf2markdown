@@ -128,6 +128,10 @@ _HEADING_RE = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 _BLANK_RUN_RE = re.compile(r'\n{3,}')
 
 _CONTENT_SECTIONS = {"vulnerability discussion", "fix text", "check content"}
+# Level-4 headings that end a content section; any other `####` inside one is a vendor sub-heading ("Roles Example 1")
+_META_SECTIONS = {"severity", "stig-id", "rule id", "legacy id", "cci", "weight", "version", "false positives",
+                  "false negatives", "documentable", "mitigations", "potential impacts", "third party tools",
+                  "mitigation control", "responsibility", "ia controls", "responsibilities"}
 
 # A prose word on a line of its own is prose only for words that are never an output value
 # (`If`, `Note`, `Then`); `on`, `off`, `all`, `none` alone are command output.
@@ -157,6 +161,12 @@ _SQL_START_RE = re.compile(
 _SQL_LOWER_START_RE = re.compile(
     r'^(?:select|insert\s+into|update|delete\s+from|create|alter|drop|grant|revoke|truncate|merge|with)\b'
     r'(?!\s+(?:the|a|an|all|each|this|that|these|those|one|any|your|to|on|from|if|and|or|only|is|are|must|should)(?![\w.$#]))')
+# A self-contained lower-case statement (no ";" and no FROM/WHERE line after it): the shape itself must be SQL
+_SQL_LOWER_SHAPE_RE = re.compile(
+    r'^(?:select\s+.+?\s+from\s+(?!(?:the|a|an|this|that|each|all|any|your|these|those|which|it)\b)[\w.$#"\[]'
+    r'|update\s+[\w.$#]+\s+set\s+\S+\s*='
+    r'|insert\s+into\s+[\w.$#]+(?:\s*\(|\s+values\b|\s+select\b)'
+    r'|delete\s+from\s+[\w.$#]+(?:\s+where\b.*)?$)')
 _SQL_FOLLOW_RE = re.compile(r'^(?:from|where|set|values|into|and|order\s+by|group\s+by|union|minus|join|inner\s+join)\b')
 _SQLPLUS_RE = re.compile(
     r'^(?:set\s+(?:pagesize|pages|linesize|lines|echo|feedback|heading|head|long|serveroutput|verify|timing|'
@@ -252,6 +262,9 @@ _CISCO_SINGLE = frozenset(
 _DOD_BANNER_START_RE = re.compile(
     r'^(?:["\u201c]?You are accessing a U\.S\. Government \(USG\) Information System|'
     r'By using this IS \(which includes any device attached to this IS\), you consent to the following conditions:?$)')
+# a short banner is only the opening sentence (a complete line, so a wrapped sentence is never cut in two)
+_DOD_BANNER_SHORT_RE = re.compile(
+    r'^[\"\u201c]?You are accessing a U\.S\. Government \(USG\) Information System.*[.:\"\u201d]$')
 _DOD_BANNER_BODY_RE = re.compile(
     r'^(?:-|By using this IS|The USG routinely intercepts|At any time, the USG may inspect|'
     r'Communications using, or data stored on, this IS|This IS includes security measures|Notwithstanding the above, using this IS)')          # the paragraph and the "-The USG ..." conditions
@@ -283,6 +296,21 @@ _CISCO_CMD_RE = re.compile(
 _STOPWORDS = frozenset(
     'the a an is are be to of and or in on for with that this must will should not if as by it can '
     'may have has been being these those which when where'.split())
+_JUNOS_TOP = (r'(?:system|security|interfaces|firewall|chassis|protocols|routing-options|policy-options|snmp|forwarding-options|'
+             r'class-of-service|vlans|ethernet-switching-options|switch-options|poe|virtual-chassis|services|groups|apply-groups|'
+             r'applications|access|accounting-options|event-options|multi-chassis|routing-instances|logical-systems|vmhost|smtp)')
+# Lines anchored on a keyword, a prompt or a timestamp: a long statement or a trailing `<<< Only if ... are required`
+# comment (many stop words) does not make them prose
+_ANCHORED_RES = [re.compile(x) for x in (
+    r'^(?:set|delete|deactivate|activate|protect|unprotect)\s+%s\b.*(?<![.!?:])$' % _JUNOS_TOP,   # set system syslog host <addr> any info
+    r'^request\s+(?:system|security|chassis|vmhost)\s+\S.*(?<![.!?:])$',                       # request security pki ...
+    r'^\[edit(?:\s+[^\]\s]+)*\]$',                                              # [edit system login]
+    r'^(?:MariaDB|mysql|MySQL)(?:\s*\[[^\]]*\])?>\s*\S',                             # MariaDB> GRANT ... (a database prompt)
+    r'^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\b.*(?<![.!?])$',                      # 2019-09-05 14:31:22 root[root] @ localhost ERROR ...
+    r'^install\s+[\w.-]+\s+/(?:s?bin)/\S+$',                                      # modprobe.d: install usb-storage /bin/true
+    r'^blacklist\s+[\w.-]+$',                                                     # modprobe.d: blacklist usb-storage
+    r'^[A-Za-z_][\w.]*\s*=\s*["\']?You are accessing a U\.S\. Government \(USG\) Information System',   # BANNER=You are accessing ...
+)]
 _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^-{1,2}(?:[A-Za-z]|[a-z][\w-]+)\s+\S',           # audit rules / options: -w /etc/passwd -p wa
     r'^[A-Za-z_][\w.\[\]-]*\s*=\s*\S',                # key=value, key = value, KEY="value"
@@ -308,6 +336,10 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S(?:.*?\S)?(?<![.!?:;,])\s{2,}\S',   # column-aligned rows
 )]
 # A prose line that introduces command output / config text
+_XML_LINE_RE = re.compile(r'^<(?:/?[A-Za-z][\w:.-]*|\?[A-Za-z]|!--|![A-Z]).*>$')
+# the first line of an element written over several lines: `<Valve className="x"` ... `  prefix="access"` ... `/>`
+_XML_OPEN_RE = re.compile(r'^<[A-Za-z][\w:.-]*\s+[\w:.-]+\s*=.*(?<![>.:?!])$')
+_XML_ATTR_RE = re.compile(r'^\s*[\w:.-]+\s*=\s*\S')
 _OUTPUT_INTRO_RE = re.compile(
     r'(?i)\b(?:output|results?|similar to|following (?:lines?|rules?|keywords?|values?|entries|'
     r'settings?|configuration|content|text)|example|as follows|as below|displayed)\b[^.]*:\s*$')
@@ -342,7 +374,7 @@ _ACTION_START_RE = re.compile(
     r'(?i)^(?:select|click|open|enter|run|navigate|expand|double-click|right-click|verify|ensure|review|start|press|'
     r'go|determine|ask|interview|if|for|to|from|in|on|the|a|an|this|these|that|note|see)\b')
 _PAREN_SENT_RE = re.compile(r'^\(.*\)$')
-_CONNECTOR_RE = re.compile(r'(?i)^\s*(?:or|and)\s*:?\s*$')
+_CONNECTOR_RE = re.compile(r'(?i)^\s*-?(?:or|and)-?\s*:?\s*$')     # or / and / -or- between alternatives
 # Compound-statement lines of a shell script. Several start with a prose word ("for", "if",
 # "set"), so a command block must recognise them explicitly to keep a script in one piece.
 _SHELL_KW_RE = re.compile(
@@ -388,16 +420,55 @@ _PH_OPEN, _PH_CLOSE = '\ue000', '\ue001'
 _PH_RE = re.compile('%s(\\d+)%s' % (_PH_OPEN, _PH_CLOSE))
 
 # "If the value for bProtectedMode is not set to ...": a registry value name in prose
-_VALUE_FOR_RE = re.compile(r'\b((?:[Tt]he )?[Vv]alue for )([A-Za-z][A-Za-z0-9_]*)(\s+(?:is|does|are)\b)')
+# ... but only where the text is about the registry (a path, a REG_ type or the word itself earlier in the section)
+_REG_CTX_RE = re.compile(
+    r'(?i)\bregistry\b|\bHK(?:LM|CU|U|CR|EY_[A-Z_]+)\b|\bREG_(?:DWORD|QWORD|SZ|MULTI_SZ|EXPAND_SZ|BINARY)\b')
+# Registry type and value name written in quotes (or made bold by the old script): `"REG_DWORD = 1"`, `value for "SyncDisabled" is`
+_REG_TYPES = r'REG_(?:DWORD|QWORD|SZ|MULTI_SZ|EXPAND_SZ|BINARY)'
+_REG_TYPE_Q_RE = re.compile(r'(?:"(%s(?: ?= ?[^"*`\n]{1,60})?)"|(?<![\w`*])\*\*(%s(?: ?= ?[^"*`\n]{1,60})?)\*\*(?![\w*]))' % (_REG_TYPES, _REG_TYPES))
+_REG_VALNAME_RE = re.compile(
+    r'\b((?:[Tt]he )?[Vv]alue(?: name)?(?: for| of)? )(?:"([A-Za-z][\w.-]{2,60})"|(?<![\w`*])\*\*([A-Za-z][\w.-]{2,60})\*\*(?![\w*]))'
+    r'(?=\s+(?:is|are|does|do|has|exists|with)\b)')
+_REG_ASSIGN_CODE_RE = re.compile(r'`(%s)` ?= ?((?:0x[0-9A-Fa-f]+|\d+)(?: ?\(\d+\))?)(?![\w`])' % _REG_TYPES)   # old-script `REG_DWORD` = 1
+_REG_ASSIGN_RE = re.compile(r'(?<![\w`])%s ?= ?(?:0x[0-9A-Fa-f]+|\d+)(?: ?\(\d+\))?(?![\w`])' % _REG_TYPES)   # REG_DWORD = 1
+_VALUE_FOR_RE = re.compile(r'\b((?:[Tt]he )?[Vv]alue(?: for)? )([A-Za-z][A-Za-z0-9_]*)(\s+(?:is|does|are)\b)')
+# a lower-case value name (Office: `macroruntimescanscope`) is only taken when the same line names a REG_ type
+_VALUE_NAME_STOP = {'the', 'this', 'that', 'these', 'those', 'a', 'an', 'any', 'each', 'all', 'your', 'its', 'which', 'it',
+                    'not', 'set', 'is', 'are', 'does', 'do', 'one', 'both', 'either', 'registry', 'policy', 'setting',
+                    'name', 'names', 'type', 'data', 'number', 'entry', 'key', 'field'}
 # TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: a cipher-suite identifier is code
-_ENV_PATH_RE = re.compile(r'(?<![\w`])\$[A-Z][A-Z0-9_]*(?:/[\w.*-]+)+')      # $ORACLE_HOME/network/admin
+# $ORACLE_HOME/network/admin, $CATALINA_BASE/webapps/<APP_NAME>/WEB-INF/web.xml, a bare $JAVA_HOME (needs an underscore)
+_ENVVAR_PATH_RE = re.compile(
+    r'(?<![\w`])\$[A-Z][A-Z0-9_]*(?:(?:/(?:[\w.*-]*[\w*-]|<[A-Za-z][\w -]{0,30}>))+(?:/(?![\w<]))?|(?<=_[A-Z0-9])[A-Z0-9_]*(?![\w/`<]))')
 _CIPHER_RE = re.compile(r'(?<![\w`])(?:TLS|SSL)_[A-Z0-9]+(?:_[A-Z0-9]+)+(?![\w`])')
 _PLIST_TAG = r'</?(?:key|string|integer|real|array|dict|true|false|data|date|plist)(?:\s[^<>\n]*)?/?>'
+# [C:\Program Files\ArcGIS\Server] / [<ARCGIS_HOME>\framework\etc]: a bracketed path placeholder is code, never bold.
+# The brackets stay outside the code span, as for every other bracketed path.
+_BRACKET_PATH_START = r'(?:[A-Za-z]:\\|\\\\[\w.-]+\\|%[A-Za-z]+%\\|<[\w -]{1,40}>[\\/])'
+_BRACKET_PATH_BOLD_RE = re.compile(r'\*\*\[(%s[^\]\[*`\n]*)\]\*\*' % _BRACKET_PATH_START)   # **[C:\x\y]**  (old-script bold)
+_BRACKET_PH_PATH_RE = re.compile(r'(?<![\w`])\[(<[\w -]{1,40}>[\\/][^\]\[*`\n]*)\]')            # [<ARCGIS_HOME>\x\y]
+# `<Valve className="x" />`, `<Context>`, `<enter>`, `<APP_NAME>` in prose are code: a renderer would take them for HTML and hide them
+_XML_TAG = r'</?[A-Za-z][\w:.-]*(?:\s[^<>\n]*?)?\s*/?>'
+# deployXML="false", jmxremote.ssl="false": an attribute / property assignment is code, not a quoted word
+_ASSIGN_RE = re.compile(r'(?<![\w`.=-])[A-Za-z_][\w.:-]*="[^"`\n]{1,80}"')
+_XML_RE = re.compile(r'(?<![\w`])%s(?:(?:[\w.\-]{1,60}|\s)?%s)*' % (_XML_TAG, _XML_TAG))
+# a placeholder drive: **<drive>:\Program Files\Tanium\http\**  /  <drive>:\Program Files\Tanium
+_PH_DRIVE_PATH = r'<[A-Za-z][\w -]{0,20}>:\\'
+# <APP NAME>/WEB-INF/web.xml, <install dir>\bin: a placeholder that starts a path
+_PH_LEAD_PATH_RE = re.compile(r'(?<![\w`])<[A-Za-z][\w -]{0,30}>(?:[/\\][\w.*-]*[\w*-])+')
+# a bold option or word that holds a tag (`**-k <keyname>**`): a renderer hides the tag, so the whole span is code
+_BOLD_TAG_RE = re.compile(r'(?<![\w`*])\*\*(?=\S)([^*\n]*<[A-Za-z][\w -]{0,30}>[^*\n]*?)(?<=\S)\*\*(?![\w*])')   # a real opener/closer, not two bold spans' inner `** x **`
+# https://<your xylok host>/oauth2/login
+_URL_PH = r'<[A-Za-z][\w -]{0,30}>'
+_URL_PH_RE = re.compile(r'(?<![\w`])https?://(?:[^\s<>`]|%s)*%s(?:[^\s<>`]|%s)*' % (_URL_PH, _URL_PH, _URL_PH))
+_PH_DRIVE_BOLD_RE = re.compile(r'\*\*(%s[^*\n]*)\*\*' % _PH_DRIVE_PATH)
+_PH_DRIVE_RE = re.compile(
+    r'(?<![\w`])%s(?:[\w.$%%@{}#+()-]+(?: [\w.$%%@{}#+()-]+){0,3}\\)*(?:[^\s,;"\'`()<>]*[^\s,;"\'`().:\]>])?' % _PH_DRIVE_PATH)
 _PLIST_BOLD_RE = re.compile(r'\*\*(<[^*\n]*>)\*\*')      # **<key>x</key> <false/>**  (bold came from the XSLT)
 _PLIST_QUOTED_RE = re.compile(r'["\u201c](<[^"\u201c\u201d\n]*>)["\u201d]')   # "<key>x</key> <false/>"
 _PLIST_RE = re.compile(r'(?<![\w`])%s(?:(?:[\w.\-]{1,60}|\s)?%s)*' % (_PLIST_TAG, _PLIST_TAG))
 _EXISTING_SPANS_RE = re.compile(
-    r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|https?://[^\s)>\]]+')
+    r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|https?://(?![^\s<]*<)[^\s)>\]]+')
 _QUOTED_RE = re.compile(r'["\u201c]([^"\u201c\u201d\n]{1,200})["\u201d]')
 _QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
 _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
@@ -503,6 +574,7 @@ class MarkdownFormatter:
     _strong_block = False   # the open text block holds announced output (runs to a blank line)
     _prev_prose = ''        # the last prose line (markup removed), for config lines that echo it
     _banner = None          # closing delimiter of a device banner that is still open
+    _reg_ctx = False        # the current section has mentioned the registry (enables `value for <Name>`)
 
     # ------------------------------------------------------------------ public
 
@@ -544,12 +616,14 @@ class MarkdownFormatter:
                     and not heading.group(2).startswith('Group:'):
                 heading = None      # '# command' in rule text is a root shell prompt
             if heading or stripped == '---':
+                self._reg_ctx = False
                 fence = self._close(out, fence)
                 self._expect_data = self._strong_data = False
                 self._prev_prose = ''
                 if heading:
+                    name = heading.group(2).strip().lower()
                     active = (len(heading.group(1)) == 4
-                              and heading.group(2).strip().lower() in _CONTENT_SECTIONS)
+                              and (name in _CONTENT_SECTIONS or (active and name not in _META_SECTIONS)))
                 else:
                     active = False
                 out.append(line)
@@ -570,6 +644,9 @@ class MarkdownFormatter:
                 out.append(line)
                 prev = line
                 continue
+
+            if not self._reg_ctx and _REG_CTX_RE.search(line):
+                self._reg_ctx = True
 
             lc = _LABEL_CMD_RE.match(stripped)
             if lc and _DOCKER_CMD_RE.match(lc.group(2)):
@@ -604,7 +681,7 @@ class MarkdownFormatter:
                     if not _DOD_BANNER_BODY_RE.match(t):
                         break
                     end = k
-                if end > idx:
+                if end > idx or (_DOD_BANNER_SHORT_RE.match(stripped) and not _FINDING_RE.search(stripped)):
                     fence = self._close(out, fence)
                     out.append('```text')
                     out.extend(lines[idx:end + 1])
@@ -701,11 +778,27 @@ class MarkdownFormatter:
 
         mask = _Masker()
         t = line
+        if self._reg_ctx or _REG_CTX_RE.search(line):
+            t = _REG_VALNAME_RE.sub(lambda m: m.group(1) + mask.put('`%s`' % (m.group(2) or m.group(3))), t)
+            t = _REG_TYPE_Q_RE.sub(lambda m: mask.put('`%s`' % (m.group(1) or m.group(2))), t)
+            t = _REG_ASSIGN_CODE_RE.sub(lambda m: mask.put('`%s = %s`' % (m.group(1), m.group(2))), t)
+            t = _REG_ASSIGN_RE.sub(lambda m: mask.put('`%s`' % m.group(0)), t)
+        t = _PH_DRIVE_BOLD_RE.sub(lambda m: mask.put('`%s`' % m.group(1).strip()), t)
+        t = _BRACKET_PATH_BOLD_RE.sub(lambda m: '[' + mask.put('`%s`' % m.group(1).strip()) + ']', t)
         t = _PLIST_BOLD_RE.sub(lambda m: mask.put('`%s`' % m.group(1).strip()), t)
+        t = _BOLD_TAG_RE.sub(lambda m: mask.put('`%s`' % m.group(1).strip())
+                             if len(re.sub(r'<[^<>\n]*>', '', m.group(1)).split()) <= 3 else m.group(0), t)
         t = _PLIST_QUOTED_RE.sub(
             lambda m: mask.put('`%s`' % m.group(1).strip()) if _PLIST_RE.search(m.group(1)) else m.group(0), t)
         t = mask.sub(_EXISTING_SPANS_RE, lambda m: m.group(0), t)
+        t = mask.sub(_BRACKET_PH_PATH_RE, lambda m: '[`%s`]' % m.group(1).strip(), t)
         t = mask.sub(_PLIST_RE, lambda m: '`%s`' % m.group(0).strip(), t)
+        t = mask.sub(_ENVVAR_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = _URL_PH_RE.sub(lambda m: mask.put('`%s`' % m.group(0).rstrip('.,;:)')) + m.group(0)[len(m.group(0).rstrip('.,;:)')):], t)
+        t = mask.sub(_PH_DRIVE_RE, lambda m: '`%s`' % m.group(0).strip(), t)
+        t = mask.sub(_PH_LEAD_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_XML_RE, lambda m: '`%s`' % m.group(0).strip(), t)
+        t = mask.sub(_ASSIGN_RE, lambda m: '`%s`' % mask.restore(m.group(0)).replace('`', ''), t)   # address="<ipAddress>": one span
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
@@ -715,10 +808,14 @@ class MarkdownFormatter:
         nav = bool(_NAV_RE.search(t))
         if nav:
             t = self._bold_nav_labels(t, mask)
-        t = mask.sub(_VALUE_FOR_RE,
-                     lambda m: m.group(1) + ('`%s`' % m.group(2) if re.search(r'[A-Z]', m.group(2)[1:]) else m.group(2)) + m.group(3), t)
+        if self._reg_ctx or _REG_CTX_RE.search(line):
+            typed = bool(re.search(r'\bREG_[A-Z_]+\b', line))
+            t = mask.sub(_VALUE_FOR_RE,
+                         lambda m: m.group(1) + ('`%s`' % m.group(2) if (re.search(r'[A-Z]', m.group(2)[1:])
+                                                 or (typed and len(m.group(2)) >= 4 and m.group(2).lower() not in _VALUE_NAME_STOP))
+                                                 else m.group(2)) + m.group(3), t)
         t = mask.sub(_CIPHER_RE, lambda m: '`%s`' % m.group(0), t)
-        t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_ENVVAR_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_BROWSER_URL_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REG_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
@@ -1055,10 +1152,17 @@ class MarkdownFormatter:
         for j in range(idx + 1, min(idx + 12, len(lines))):
             t = lines[j].strip()
             if _HEADING_RE.match(lines[j]):
-                return False
+                break               # the statement can not run past the next heading
             if _SQL_FOLLOW_RE.match(t) or t.endswith(';'):
                 return True
-        return False
+        # no terminator and no FROM/WHERE line: accept a complete statement that is followed by a blank line, a
+        # heading, the end of the text, a SQL continuation or a new sentence (never by a lower-case prose tail)
+        s = lines[idx].strip()
+        if not _SQL_LOWER_SHAPE_RE.match(s) or s.endswith(('.', ',', ':')):
+            return False
+        nxt = lines[idx + 1].strip() if idx + 1 < len(lines) else ''
+        return (not nxt or bool(_HEADING_RE.match(lines[idx + 1])) or bool(_SQL_CONT_LOWER_RE.match(nxt))
+                or nxt[0].isupper() or bool(_STEP_RE.match(nxt)))
 
     @staticmethod
     def _script_ahead(lines: List[str], idx: int) -> bool:
@@ -1096,6 +1200,9 @@ class MarkdownFormatter:
                 or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)
                 or self._data_strict(line)):
             return True
+        if (_XML_OPEN_RE.match(line.strip()) and idx + 1 < len(lines) and _XML_ATTR_RE.match(lines[idx + 1])
+                and not _FINDING_RE.search(line)):
+            return True     # `<Valve className="x"` with its attributes on the following lines
         if _PATH_START_RE.match(line) and (len(line.split()) <= 4 or line.rstrip()[-1] not in '.:?!'
                                            and len(line.split()) <= 6):
             return True     # a line that is just a path (not a sentence that starts with one)
@@ -1168,10 +1275,21 @@ class MarkdownFormatter:
         return sum(1 for w in re.findall(r"[A-Za-z']+", s.lower()) if w in _STOPWORDS)
 
     @staticmethod
+    def _xml_line(s: str) -> bool:
+        """`<filter-name>x</filter-name>`, `<Connector port="8" />`, `<!-- note -->`: a line that is only markup, with at most
+        three words of element content (a sentence that merely starts with a tag does not end in `>`)."""
+        if not _XML_LINE_RE.match(s):
+            return False
+        content = re.sub(r'<[^<>\n]*>', ' ', s)
+        return len(content.split()) <= 3 and not content.rstrip().endswith(('.', ':', '?', '!'))
+
+    @staticmethod
     def _data_strict(line: str) -> bool:
         s = line.strip()
         if re.match(r'(?i)^[a-z][a-z0-9+.-]*://', s):
             return False
+        if MarkdownFormatter._xml_line(s) or (len(s) < 2000 and any(r.match(s) for r in _ANCHORED_RES)):
+            return True
         return (bool(s) and len(s) < 2000 and any(r.match(s) for r in _DATA_STRICT_RES)
                 and (MarkdownFormatter._stops(s) < 4 or ' ' not in s))   # a long comma list has no spaces
 
