@@ -252,6 +252,15 @@ _ONTAP_PROMPT_RE = re.compile(r'^[\w.-]+\s?::[*]?>\s*\S')          # cluster1::>
 _CLI_OPT_RE = re.compile(r'(?:^|\s)-{1,2}[a-z][\w-]*(?=\s|$)')
 _CLI_DOC_RE = re.compile(r'(?i)\b(?:netapp|ontap)\b')
 _CISCO_PROMPT_EMPTY_RE = re.compile(r'^[A-Za-z0-9._@/:-]+(?:\([a-z0-9._-]+\))?[>#]\s*$')
+# In a Junos document the hierarchy is given by an `[edit …]` header, so the keyword after `set` is not a top-level one
+_JUNOS_REL_RE = re.compile(
+    r'^(?:set|delete|deactivate|activate|annotate)\s+'
+    r'(?!(?:the|a|an|this|that|these|those|all|any|each|your|its|it|up|to|as|if|on|in|at|by|for|with|and|or|not|one|both|both)\b)'
+    r'[a-z][\w-]*(?:\s+\S+)*(?<![.!?:])$')
+_GLUED_TAG_RE = re.compile(r'^(\S.*[.!?:])(<[A-Za-z][\w:.-]*>)\s*$')     # needs.<head>
+_NET_SET_RE = re.compile(r'^set\s+[a-z][\w-]*(?:\s+\S+){1,6}$')
+# `1. crypto pki csr ec curve_name secp384r1 common_name <common_name> country <US> ...`: a numbered step that is only a CLI command
+_STEP_CMD_RE = re.compile(r'^(\s*\d+[.)]\s+)([a-z][\w-]*(?:\s+(?:[\w.:/#@=-]+|<[^<>\n]+>)){3,})(\s*)$')
 _CISCO_SEQ_RE = re.compile(r'^\d+\s+(?:permit|deny|remark|evaluate)\b')
 _CISCO_SINGLE = frozenset(
     'end exit commit root top abort ntp ssh line router interface logging banner aaa snmp-server '
@@ -567,6 +576,7 @@ class MarkdownFormatter:
 
     _body_start = 0     # index in the output list where the open code block's body begins
     _network = False    # True for network-device STIGs (enables Cisco IOS detection)
+    _junos_doc = False  # the front matter names Juniper/Junos: relative `set <keyword> …` lines are configuration
     _cli = 'cisco-ios'  # fence language for device CLI: 'cisco-ios' for IOS-style documents, else 'shell'
     _cli_roots = False  # True for CLI-product STIGs such as NetApp ONTAP (enables CLI_ROOTS)
     _expect_data = False    # previous prose line ended in ':' - config/output lines may follow
@@ -584,10 +594,25 @@ class MarkdownFormatter:
         self._network = bool(_NETWORK_DOC_RE.search(front_matter)) and not _MOBILE_DOC_RE.search(front_matter)
         self._cli = 'cisco-ios' if (not self._network or _IOS_DOC_RE.search(front_matter)) else 'shell'
         self._cli_roots = bool(_CLI_DOC_RE.search(front_matter))
+        self._junos_doc = bool(re.search(r'(?i)\b(?:juniper|junos)\b', front_matter))
         return front_matter + self.format_body(body)
+
+    @staticmethod
+    def _split_glued_tags(lines: List[str]) -> List[str]:
+        """`... to fit your needs.<head>` followed by markup: the XSLT lost the line break before the tag."""
+        out: List[str] = []
+        for i, line in enumerate(lines):
+            m = _GLUED_TAG_RE.match(line)
+            nxt = lines[i + 1] if i + 1 < len(lines) else ''
+            if m and len(m.group(1).split()) >= 3 and MarkdownFormatter._xml_line(nxt.strip()):
+                out.extend([m.group(1), m.group(2)])
+            else:
+                out.append(line)
+        return out
 
     def format_body(self, body: str) -> str:
         lines = body.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+        lines = self._split_glued_tags(lines)
         out: List[str] = []
         active = False                      # inside a content section
         fence: Optional[str] = None         # language of the code block we opened
@@ -775,6 +800,11 @@ class MarkdownFormatter:
         if (_HEADING_RE.match(line) or _FENCE_RE.match(stripped) or stripped.startswith(('>', '|'))
                 or re.match(r'^\[[^\]]+\]:', stripped)):
             return line
+
+        if self._network:
+            sc = _STEP_CMD_RE.match(line)
+            if sc and sc.group(2).count('<') >= 2 and not any(w.lower() in _STOPWORDS for w in sc.group(2).split()):
+                return '%s`%s`%s' % (sc.group(1), sc.group(2), sc.group(3))     # the whole command, not one span per placeholder
 
         mask = _Masker()
         t = line
@@ -1283,13 +1313,14 @@ class MarkdownFormatter:
         content = re.sub(r'<[^<>\n]*>', ' ', s)
         return len(content.split()) <= 3 and not content.rstrip().endswith(('.', ':', '?', '!'))
 
-    @staticmethod
-    def _data_strict(line: str) -> bool:
+    def _data_strict(self, line: str) -> bool:
         s = line.strip()
         if re.match(r'(?i)^[a-z][a-z0-9+.-]*://', s):
             return False
         if MarkdownFormatter._xml_line(s) or (len(s) < 2000 and any(r.match(s) for r in _ANCHORED_RES)):
             return True
+        if self._junos_doc and len(s) < 600 and _JUNOS_REL_RE.match(s):
+            return True         # relative Junos command under an [edit …] header: set syslog host 10.1.58.2 any info
         return (bool(s) and len(s) < 2000 and any(r.match(s) for r in _DATA_STRICT_RES)
                 and (MarkdownFormatter._stops(s) < 4 or ' ' not in s))   # a long comma list has no spaces
 
@@ -1421,6 +1452,9 @@ class MarkdownFormatter:
             return False            # a lone "or" / "and" between two commands is prose
         if line[0] in ' \t':
             return True
+        if (self._network and _NET_SET_RE.match(s) and s == s.lower() and self._stops(s) == 0
+                and not s.endswith(('.', ':', '?', '!'))):
+            return True             # Aruba/Cisco submode: set pfs group20 / set transform-set default-gcm256
         if _SHELL_KW_RE.match(s):
             return True             # for/while/if/set/fi/done lines of a multi-line shell script
         if prev.rstrip().endswith(('\\', '|', '&', '&&', ',', '{', '(', '`')):
