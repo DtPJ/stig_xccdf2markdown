@@ -258,6 +258,17 @@ _JUNOS_REL_RE = re.compile(
     r'(?!(?:the|a|an|this|that|these|those|all|any|each|your|its|it|up|to|as|if|on|in|at|by|for|with|and|or|not|one|both|both)\b)'
     r'[a-z][\w-]*(?:\s+\S+)*(?<![.!?:])$')
 _GLUED_TAG_RE = re.compile(r'^(\S.*[.!?:])(<[A-Za-z][\w:.-]*>)\s*$')     # needs.<head>
+# HP/H3C Comware prompts: `<HP> clock datetime ...` (user view), `[HP] display local-user`, `[HP-isp-jitc] authentication login ...` (system view);
+# the word after the prompt must not be a prose word, so `<hostname> is the name ...` stays prose
+_COMWARE_PROMPT_RE = re.compile(
+    r'^(?:<[A-Za-z][\w.-]*>|\[[A-Za-z][\w.-]*\])\s*(?!(?:is|are|was|the|a|an|and|or|to|of|in|on|must|should|will|can|may|if|for)\b)\S')
+# `#sysdumpdev -d <directory>`, `#aclget <file>`, `#cut -d : -f 6 /etc/passwd | xargs ...`: a root prompt written without the space.
+# It must be followed by an option, a placeholder, a path, bold text or a pipe, so `#comment text` stays a comment.
+_ROOT_NOSPACE_RE = re.compile(r'^#[a-z][\w.-]*\s+(?:-\S|<[^<>\s][^<>]*>|/\S|\*\*\S|[^|\s]+\s*\|)')
+# a two-column row of command output: a label, two or more spaces, a value of at most three words, no sentence punctuation
+_ROW2_RE = re.compile(r'^[A-Za-z][\w -]{0,30}?[\w)]\s{2,}[\w/.+()-]+(?:\s[\w/.+()-]+){0,2}$')
+_KEY_SPACE_COLON_RE = re.compile(r'^[A-Za-z][\w ]{1,30}\w\s+:\s+\S')     # Install Path : /opt/ibm/db2/V10.5
+_CLI_PERCENT_RE = re.compile(r'^cli%\s*\S')        # cli% createsnmpuser <name>  (HPE 3PAR CLI prompt: always a command)
 _NET_SET_RE = re.compile(r'^set\s+[a-z][\w-]*(?:\s+\S+){1,6}$')
 # `1. crypto pki csr ec curve_name secp384r1 common_name <common_name> country <US> ...`: a numbered step that is only a CLI command
 _STEP_CMD_RE = re.compile(r'^(\s*\d+[.)]\s+)([a-z][\w-]*(?:\s+(?:[\w.:/#@=-]+|<[^<>\n]+>)){3,})(\s*)$')
@@ -314,8 +325,12 @@ _ANCHORED_RES = [re.compile(x) for x in (
     r'^(?:set|delete|deactivate|activate|protect|unprotect)\s+%s\b.*(?<![.!?:])$' % _JUNOS_TOP,   # set system syslog host <addr> any info
     r'^request\s+(?:system|security|chassis|vmhost)\s+\S.*(?<![.!?:])$',                       # request security pki ...
     r'^\[edit(?:\s+[^\]\s]+)*\]$',                                              # [edit system login]
-    r'^(?:MariaDB|mysql|MySQL)(?:\s*\[[^\]]*\])?>\s*\S',                             # MariaDB> GRANT ... (a database prompt)
+    r'^(?:MariaDB|mysql|MySQL|DB2)(?:\s*\[[^\]]*\])?>\s*\S',                             # MariaDB> GRANT ... (a database prompt)
     r'^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\b.*(?<![.!?])$',                      # 2019-09-05 14:31:22 root[root] @ localhost ERROR ...
+    r'^[a-z][a-z0-9]*(?:-[A-Za-z0-9]+)+\s+<[^<>\n]+>\s*$',                         # ldap-server  <ip address of LDAP server>
+    r'^[A-Za-z_][\w.-]*\s*=\s*<[^<>\n]+>\s*$',                                      # ssmc.inbound.hosts.allow=<comma separated list ...>
+    r'^\$?[A-Za-z][\w.-]*@[\w.-]+:[^\s>]*>\s*\S',                                    # $db2inst1@potserver:~/ssl> gsk8capicmd_64 ... (user@host:path> prompt)
+    r'^\$db2[a-z]*(?:\s+\S|$)',                                                  # $db2 get dbm cfg, $db2audit describe (IBM DB2 prompt without a space)
     r'^install\s+[\w.-]+\s+/(?:s?bin)/\S+$',                                      # modprobe.d: install usb-storage /bin/true
     r'^blacklist\s+[\w.-]+$',                                                     # modprobe.d: blacklist usb-storage
     r'^[A-Za-z_][\w.]*\s*=\s*["\']?You are accessing a U\.S\. Government \(USG\) Information System',   # BANNER=You are accessing ...
@@ -460,6 +475,12 @@ _BRACKET_PH_PATH_RE = re.compile(r'(?<![\w`])\[(<[\w -]{1,40}>[\\/][^\]\[*`\n]*)
 _XML_TAG = r'</?[A-Za-z][\w:.-]*(?:\s[^<>\n]*?)?\s*/?>'
 # deployXML="false", jmxremote.ssl="false": an attribute / property assignment is code, not a quoted word
 _ASSIGN_RE = re.compile(r'(?<![\w`.=-])[A-Za-z_][\w.:-]*="[^"`\n]{1,80}"')
+# ssmc.webserver.service.network=<interface_name>: a property set to a placeholder is one span
+_KEY_PH_RE = re.compile(r'(?<![\w`/.=-])[A-Za-z_][\w.:-]*=<[^<>\n]+>')
+# a single-quoted command that holds placeholders is one span, quotes included: 'dig @<Primary_IP> <ZONE> SOA'
+_SQ_CMD_PH_RE = re.compile(r"(?<![\w'])'([a-z][\w.-]*\s[^'\n]{0,150}<[^<>\n]+>[^'\n]{0,150})'(?![\w'])")
+_ADJ_TAG_SPANS_RE = re.compile(r'`(<[^`\n]*>)` `(<[^`\n]*>)`')
+_TAG_PATH_SPANS_RE = re.compile(r'`(<[^`\n]*>)``([^`\n]+)`')       # `<Oracle Home path>``/bin` (new span touching the old-script one)
 _XML_RE = re.compile(r'(?<![\w`])%s(?:(?:[\w.\-]{1,60}|\s)?%s)*' % (_XML_TAG, _XML_TAG))
 # a placeholder drive: **<drive>:\Program Files\Tanium\http\**  /  <drive>:\Program Files\Tanium
 _PH_DRIVE_PATH = r'<[A-Za-z][\w -]{0,20}>:\\'
@@ -469,7 +490,7 @@ _PH_LEAD_PATH_RE = re.compile(r'(?<![\w`])<[A-Za-z][\w -]{0,30}>(?:[/\\][\w.*-]*
 _BOLD_TAG_RE = re.compile(r'(?<![\w`*])\*\*(?=\S)([^*\n]*<[A-Za-z][\w -]{0,30}>[^*\n]*?)(?<=\S)\*\*(?![\w*])')   # a real opener/closer, not two bold spans' inner `** x **`
 # https://<your xylok host>/oauth2/login
 _URL_PH = r'<[A-Za-z][\w -]{0,30}>'
-_URL_PH_RE = re.compile(r'(?<![\w`])https?://(?:[^\s<>`]|%s)*%s(?:[^\s<>`]|%s)*' % (_URL_PH, _URL_PH, _URL_PH))
+_URL_PH_RE = re.compile(r'(?<![\w`])(?:https?|s?ftp|ftps|scp|ssh|ldaps?|smb|nfs|file)://(?:[^\s<>`]|%s)*%s(?:[^\s<>`]|%s)*' % (_URL_PH, _URL_PH, _URL_PH))
 _PH_DRIVE_BOLD_RE = re.compile(r'\*\*(%s[^*\n]*)\*\*' % _PH_DRIVE_PATH)
 _PH_DRIVE_RE = re.compile(
     r'(?<![\w`])%s(?:[\w.$%%@{}#+()-]+(?: [\w.$%%@{}#+()-]+){0,3}\\)*(?:[^\s,;"\'`()<>]*[^\s,;"\'`().:\]>])?' % _PH_DRIVE_PATH)
@@ -477,7 +498,7 @@ _PLIST_BOLD_RE = re.compile(r'\*\*(<[^*\n]*>)\*\*')      # **<key>x</key> <false
 _PLIST_QUOTED_RE = re.compile(r'["\u201c](<[^"\u201c\u201d\n]*>)["\u201d]')   # "<key>x</key> <false/>"
 _PLIST_RE = re.compile(r'(?<![\w`])%s(?:(?:[\w.\-]{1,60}|\s)?%s)*' % (_PLIST_TAG, _PLIST_TAG))
 _EXISTING_SPANS_RE = re.compile(
-    r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|https?://(?![^\s<]*<)[^\s)>\]]+')
+    r'`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]*\]\([^)\n]*\)|(?:https?|s?ftp|ftps|scp|ssh|ldaps?|smb|nfs|file)://(?![^\s<]*<)[^\s)>\]]+')
 _QUOTED_RE = re.compile(r'["\u201c]([^"\u201c\u201d\n]{1,200})["\u201d]')
 _QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
 _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
@@ -527,6 +548,9 @@ _REL_WIN_PATH_RE = re.compile(
 _REL_UNIX_PATH_RE = re.compile(
     r'(?<![\w`/.:~])(?:(?:\./|\.\./|~/)[\w.$%@{}#+/-]*[\w$%@{}#+-]|'
     r'(?:[\w.$%@{}#+-]+/)+[\w$%@{}#+-]+\.(?i:EXT)\b)'.replace('EXT', _EXT_ALT))
+# Absolute paths to a file under any root: /ssmc/conf/security_config.properties (the known roots of _UNIX_PATH_RE are not needed)
+_ABS_FILE_PATH_RE = re.compile(
+    r'(?<![\w`/.:~])/(?:[\w.$%@{}#+-]+/)+[\w$%@{}#+-]+\.(?i:EXT)\b'.replace('EXT', _EXT_ALT))
 # Bare file names: sshd_config, audit.rules, config.xml
 _FILENAME_RE = re.compile(
     r'(?<![\w`*/\\.@-])(?:NAMES|[\w$%-]+(?:\.[\w$%-]+)*\.(?i:EXT))(?![\w`*@/\\-]|\.\w)'
@@ -576,6 +600,7 @@ class MarkdownFormatter:
 
     _body_start = 0     # index in the output list where the open code block's body begins
     _network = False    # True for network-device STIGs (enables Cisco IOS detection)
+    _in_cli_check = False   # re-entrancy guard for the `cli%` data check in _data_strict
     _junos_doc = False  # the front matter names Juniper/Junos: relative `set <keyword> …` lines are configuration
     _cli = 'cisco-ios'  # fence language for device CLI: 'cisco-ios' for IOS-style documents, else 'shell'
     _cli_roots = False  # True for CLI-product STIGs such as NetApp ONTAP (enables CLI_ROOTS)
@@ -827,6 +852,8 @@ class MarkdownFormatter:
         t = _URL_PH_RE.sub(lambda m: mask.put('`%s`' % m.group(0).rstrip('.,;:)')) + m.group(0)[len(m.group(0).rstrip('.,;:)')):], t)
         t = mask.sub(_PH_DRIVE_RE, lambda m: '`%s`' % m.group(0).strip(), t)
         t = mask.sub(_PH_LEAD_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_SQ_CMD_PH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_KEY_PH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_XML_RE, lambda m: '`%s`' % m.group(0).strip(), t)
         t = mask.sub(_ASSIGN_RE, lambda m: '`%s`' % mask.restore(m.group(0)).replace('`', ''), t)   # address="<ipAddress>": one span
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
@@ -851,6 +878,7 @@ class MarkdownFormatter:
         t = mask.sub(_ENV_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_ABS_FILE_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REL_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REL_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_FILENAME_RE, lambda m: '`%s`' % m.group(0), t)
@@ -866,7 +894,13 @@ class MarkdownFormatter:
         t = mask.sub(_SERVICE_RE, lambda m: '`%s`' % m.group(0), t)
         if nav:
             t = _NAV_RE.sub(' >> ', t)
-        return mask.restore(t)
+        t = mask.restore(t)
+        prev = None
+        while prev != t:                    # `<keynumber> <algorithm>` `<key>` (old-script span next to a new one) -> one span
+            prev = t
+            t = _ADJ_TAG_SPANS_RE.sub(lambda m: '`%s %s`' % (m.group(1), m.group(2)), t)
+            t = _TAG_PATH_SPANS_RE.sub(lambda m: '`%s%s`' % (m.group(1), m.group(2)), t)
+        return t
 
     @staticmethod
     def _bold_nav_labels(t: str, mask: '_Masker') -> str:
@@ -1082,7 +1116,7 @@ class MarkdownFormatter:
         if self._network and (_CISCO_SEQ_RE.match(s) or s == '!' or s.startswith('! ')
                               or s == '^C'):
             return self._cli
-        if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s):
+        if _SHELL_PROMPT_RE.match(s) or _ONTAP_PROMPT_RE.match(s) or _ROOT_NOSPACE_RE.match(s):
             return 'shell'
         if re.match(r'^[A-Za-z_]\w*=(?:\$\(|`)', s):
             return 'shell'              # x=$(command ...)
@@ -1290,6 +1324,8 @@ class MarkdownFormatter:
             return False            # AsciiDoc "====" / "[NOTE]" end a block (they may be indented)
         if _FINDING_RE.search(line) and fence != 'registry':
             return False            # "or a shorter interval, this is a finding." is prose
+        if prev and fence != 'registry' and _ROW2_RE.match(prev.strip()) and _ROW2_RE.match(line.strip()):
+            return True             # `dump compression     ON` / `type of dump         fw-assisted`: one more row of the same table
         if fence == 'registry':
             return bool(_REG_CONT_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()))
         if fence == 'text':
@@ -1319,6 +1355,14 @@ class MarkdownFormatter:
             return False
         if MarkdownFormatter._xml_line(s) or (len(s) < 2000 and any(r.match(s) for r in _ANCHORED_RES)):
             return True
+        if (_CLI_PERCENT_RE.match(s) or (self._network and _COMWARE_PROMPT_RE.match(s))) and not self._in_cli_check:
+            self._in_cli_check = True       # _command_type calls _data_strict for the same line: do not recurse
+            try:
+                taken = self._command_type(line) is not None
+            finally:
+                self._in_cli_check = False
+            if not taken:
+                return True     # a `cli% createsnmpuser <name>` line the command rules do not take stays a data line, not prose
         if self._junos_doc and len(s) < 600 and _JUNOS_REL_RE.match(s):
             return True         # relative Junos command under an [edit …] header: set syslog host 10.1.58.2 any info
         return (bool(s) and len(s) < 2000 and any(r.match(s) for r in _DATA_STRICT_RES)
@@ -1333,6 +1377,8 @@ class MarkdownFormatter:
             return False
         if _FINDING_RE.search(s):
             return False
+        if _KEY_SPACE_COLON_RE.match(s):
+            return True                 # `Install Path : /opt/ibm/db2/V10.5`: output style, a space before the colon is not prose
         if re.match(r'^[A-Z][A-Za-z ]{2,20}:\s+(?:https?|ftp)://', s):
             return False                # "Reference: https://..." is a citation, not data
         if re.match(r'^\(\**[A-Za-z][^()=]*\)$', s):
@@ -1383,6 +1429,12 @@ class MarkdownFormatter:
             return True
         if self._parenthetical_sentence(line):
             return False            # "(The 7th character controls anonymous access.)" is prose
+        if _CLI_PERCENT_RE.match(line.strip()):
+            return True             # a `cli%` prompt line is never prose: a run of them stays one block
+        pp = prev.strip()
+        if (not after_blank and pp and not pp.endswith(';') and _SQL_CONT_RE.match(line.strip()) and not line.strip().endswith('.')
+                and not _FINDING_RE.search(line) and (_SQL_START_RE.match(pp) or _SQL_CONT_RE.match(pp) or pp.endswith(','))):
+            return True             # `Listing 3` / `SELECT a, b` / `FROM t` / `WHERE x`: an open SQL statement inside a text block
         if self._strong_block and not after_blank:      # announced output runs to the blank line
             return not (_STRONG_STOP_RE.match(line.strip()) or _STEP_RE.match(line.strip())
                         or _FINDING_RE.search(line))
@@ -1415,7 +1467,7 @@ class MarkdownFormatter:
             return False                # "or" / "or the following SQL query:" lead into the next listing: prose
         if _SQL_LOWER_START_RE.match(s) or _SQLPLUS_RE.match(s):
             return True                 # the next lower-case statement / SQL*Plus command of the same listing
-        if s in ('...', '\u2026') or re.match(r'(?i)^(?:if|while)\s*\(', s):
+        if s in ('...', '\u2026') or re.match(r'(?i)^(?:else\s*if|elseif|if|while)\s*\(', s):
             return True                 # T-SQL "If (...)" / "While (...)" and an elided "..." line inside a listing
         if p and not p.endswith(';') and re.match(r'^\[\s*(?:AND|OR|WHERE|ORDER)\b', s):
             return True                 # "[AND PROFILE NOT IN (<list>)]": an optional clause of the query
@@ -1440,6 +1492,10 @@ class MarkdownFormatter:
         if (re.match(r'^(?:set|unset|append|select)\s+[\w-]+(?:\s+(?!(?:the|a|an|up|to|this|all)\b)\S.*)?$|^(?:edit\s+\S.*|next|end|config\s+\w[\w -]*)$', s)
                 and re.match(r'^(?:config|set|unset|edit|next|append|select)\b', prev.strip())):
             return True             # FortiOS: config system global / set x y / end
+        pp = prev.strip()
+        if (pp and not pp.endswith(';') and _SQL_CONT_RE.match(s) and not s.endswith('.') and not _FINDING_RE.search(s)
+                and (_SQL_START_RE.match(pp) or _SQL_CONT_RE.match(pp) or pp.endswith(','))):
+            return True             # `SELECT a, b` / `FROM t` / `WHERE x` typed under `sqlplus connect as sysdba`: the statement is still open
         if s.startswith('SQL>'):
             self._in_sqlplus = True
         elif getattr(self, '_in_sqlplus', False):
@@ -1466,6 +1522,8 @@ class MarkdownFormatter:
         if (_PERM_RE.search(s) or _CERT_RE.search(s) or _EVENT_RE.search(s)
                 or _SAMPLE_RE.search(s)):
             return True
+        if _KEY_SPACE_COLON_RE.match(s) and not s.endswith(('.', '?', '!')):
+            return True             # output line `Install Path : /opt/ibm/db2/V10.5` under its command, whatever its first word
         if _PROSE_RE.match(s) or self._looks_like_sentence(s):
             return False
         words = s.split()
