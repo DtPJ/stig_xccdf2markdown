@@ -183,13 +183,15 @@ _SQL_CONT_LOWER_RE = re.compile(
     r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
     r'group by|order by|having|union(?: all)?)\b')
 _SQL_SYMBOL_RE = re.compile(r"[=<>(')]|\b\w+\.\w+|\b(?:in|like|is|null)\b")
+_SQL_COLDEF_RE = re.compile(r'(?i)^[A-Za-z_]\w*\s+[A-Za-z]\w*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?\s+(?:GENERATED|NOT\s+NULL|NULL|DEFAULT|PRIMARY|IDENTITY|CONSTRAINT|UNIQUE)\b')
+# `SysStartTime datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL`: a column definition inside an open statement
 _SQL_OPEN_END_RE = re.compile(r'(?i)(?:,|\(|\b(?:AS|AND|OR|ON|BY|FROM|JOIN|WHERE|SELECT|SET|NOT|IN|LIKE|CASE|WHEN|THEN|ELSE))\s*$')
 _SQL_LOWER_RE = re.compile(
     r'(?i)^(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|use)\b.*;\s*$')
 _SQL_CONT_RE = re.compile(
     r'^(?:FROM|WHERE|JOIN|ON|AND|OR|ORDER|GROUP|HAVING|UNION|VALUES|INTO|AS|LEFT|RIGHT|INNER|'
     r'OUTER|CASE|WHEN|THEN|ELSE|END|LIKE|IN|NOT|NULL|IS|DISTINCT|TOP|BY|SET|GO)\b|^FOR\s+[A-Z_]{4,}\b|'
-    r'^[(),;]|^--|^/\*')
+    r'^[(),;]|^--|^/\*|^ADD\s+(?:PERIOD|COLUMN|CONSTRAINT|INDEX|PRIMARY|FOREIGN|UNIQUE)\b|^DROP\s+(?:COLUMN|CONSTRAINT)\b')
 
 _ABS_CMD_RE = re.compile(
     r'^(?:/[\w./-]+\s+-{1,2}[A-Za-z]|'
@@ -223,7 +225,9 @@ _CMD_STRONG = (
     "pfexec|pfedit|svcs|svcadm|svccfg|svcprop|inetadm|ipadm|dladm|ipf|ipfstat|ipfs|pfctl|logins|"
     "getent|auditconfig|auditreduce|praudit|roleadd|rolemod|roledel|userdel|zonename|zoneadm|"
     "zonecfg|zfs|zpool|coreadm|dumpadm|routeadm|cryptoadm|sxadm|virtinfo|eeprom|userattr|"
-    "chopt|pkg|bart|mkpwdict|projadd|newaliases|xauth|xhost|rmformat|umount|chgrp|nawk")
+    "chopt|pkg|bart|mkpwdict|projadd|newaliases|xauth|xhost|rmformat|umount|chgrp|nawk|"
+    # Nutanix (SaltStack and the ncli/acli/nuclei command lines)
+    "salt-call|ncli|acli|nuclei|allssh|hostssh")
 _CMD_STRONG_RE = re.compile(r'(?i)^(?:sudo\s+)?(?:%s)(?=\s|$)' % _CMD_STRONG)
 _STANDALONE = {
     "getenforce", "sestatus", "uname", "lsmod", "ipconfig", "tasklist", "netstat", "dcdiag",
@@ -264,10 +268,10 @@ _COMWARE_PROMPT_RE = re.compile(
     r'^(?:<[A-Za-z][\w.-]*>|\[[A-Za-z][\w.-]*\])\s*(?!(?:is|are|was|the|a|an|and|or|to|of|in|on|must|should|will|can|may|if|for)\b)\S')
 # `#sysdumpdev -d <directory>`, `#aclget <file>`, `#cut -d : -f 6 /etc/passwd | xargs ...`: a root prompt written without the space.
 # It must be followed by an option, a placeholder, a path, bold text or a pipe, so `#comment text` stays a comment.
-_ROOT_NOSPACE_RE = re.compile(r'^#[a-z][\w.-]*\s+(?:-\S|<[^<>\s][^<>]*>|/\S|\*\*\S|[^|\s]+\s*\|)')
+_ROOT_NOSPACE_RE = re.compile(r'^#(?!(?:include|import|define|undef|ifdef|ifndef|elif|endif|pragma|error|warning|region|endregion)\b)[a-z][\w.-]*\s+(?:-\S|<[^<>\s][^<>]*>|/\S|\*\*\S|[^|\s]+\s*\|)')
 # a two-column row of command output: a label, two or more spaces, a value of at most three words, no sentence punctuation
 _ROW2_RE = re.compile(r'^[A-Za-z][\w -]{0,30}?[\w)]\s{2,}[\w/.+()-]+(?:\s[\w/.+()-]+){0,2}$')
-_KEY_SPACE_COLON_RE = re.compile(r'^[A-Za-z][\w ]{1,30}\w\s+:\s+\S')     # Install Path : /opt/ibm/db2/V10.5
+_KEY_SPACE_COLON_RE = re.compile(r'^[A-Za-z][\w ]{1,30}\w\.?\s+:\s+\S')     # Install Path : /opt/ibm/db2/V10.5
 _CLI_PERCENT_RE = re.compile(r'^cli%\s*\S')        # cli% createsnmpuser <name>  (HPE 3PAR CLI prompt: always a command)
 _NET_SET_RE = re.compile(r'^set\s+[a-z][\w-]*(?:\s+\S+){1,6}$')
 # `1. crypto pki csr ec curve_name secp384r1 common_name <common_name> country <US> ...`: a numbered step that is only a CLI command
@@ -303,6 +307,9 @@ def _opens_long_quote(line: str) -> bool:
     q = quotes[-1]
     return (q == 0 or line[q - 1] in ' \t=(') and len(line) - q - 1 >= 40
 
+_SHEBANG_RE = re.compile(r'^#!\s*/(?:usr/)?(?:local/)?bin/(?:env\s+)?(?:ba|z|k|da|a)?sh\b')        # #!/bin/bash
+_HASH_ONLY_RE = re.compile(r'^#{3,}\s*$')                                                      # ######
+_HASH_BANNER_RE = re.compile(r'\s#{3,}\s*$')                                                   # ###### Sets the AAD Admin ... ######
 _HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_]\w*)['\"]?")
 _ADOC_SRC_RE = re.compile(r'^\[source(?:,\s*(\w+))?[^\]]*\]$')          # AsciiDoc leftovers: [source,bash] / ----
 _BANNER_RE = re.compile(r'(?i)\bbanner\s+(?:login|motd|exec|incoming)\s+(\S+)')
@@ -334,7 +341,89 @@ _ANCHORED_RES = [re.compile(x) for x in (
     r'^install\s+[\w.-]+\s+/(?:s?bin)/\S+$',                                      # modprobe.d: install usb-storage /bin/true
     r'^blacklist\s+[\w.-]+$',                                                     # modprobe.d: blacklist usb-storage
     r'^[A-Za-z_][\w.]*\s*=\s*["\']?You are accessing a U\.S\. Government \(USG\) Information System',   # BANNER=You are accessing ...
+    # z/OS JCL: statements, //* comments and `//DSN=...` continuation lines
+    r'^//\*.*$',                                                                  # //* Sample procedure ...
+    r'^//[A-Z0-9$#@]{0,8}\s+(?:JOB|EXEC|DD|PROC|PEND|SET|OUTPUT|INCLUDE|JCLLIB|IF|ELSE|ENDIF|CNTL|ENDCNTL|XMIT)\b.*$',   # //STEP1 EXEC PGM=X
+    r'^//\s*(?:DD|EXEC)\s+\S.*$',                                                 # //DD DSN=SYS1.PROCLIB,DISP=SHR (unnamed DD)
+    r'^//[A-Z][A-Z0-9$#@]{0,7}=\S.*$',                                            # //DSN=SYS1.PARMLIB(JES2PARM)
+    # ACF2 / MVS commands that stand alone on a line
+    r'(?i)^(?:set\s+(?:resource|control|rule|lid)\s*\([^()\n]+\)|list\s+like\s*\([^()\n]*\))(?:\s+\{[^{}\n]*\})?\s*$',   # Set RESOURCE(SPL)
+    r'^LIST\s+[A-Z]{3,8}\s*$',                                                    # LIST PSWD
+    r'^F\s+ACF2,\S+\s*$',                                                         # F ACF2,REBUILD(PGM)
+    r"^COMPILE\s+'[^'\n]*'\s+STORE\s*$",                                          # COMPILE 'ACF2.MVA.OPR(MVS)' STORE
 )]
+# z/OS keyword lines: `VOLMASK(-)`, `DFTLID() INHERIT NODEMASK(-) ENCRYPT`, `$KEY(S3V)`, `JOBCLASS(*) ACCT=NO, /* x */`
+_ZOS_COMMENT_RE = re.compile(r'\s*/\*.*?\*/\s*')
+_ZOS_LABEL_RE = re.compile(r'^[A-Z][a-z]+(?: [A-Z][a-z]+){0,2}:\s+(?=\S)')          # All Systems: PROCESS(ACF2) NON-VSAM
+_ZOS_TOKEN_RE = re.compile(r'^[$A-Z][A-Z0-9$#@*._-]*(?:\(\))?(?:=[A-Z0-9$#@*._-]+(?:\(\))?)?,?$')
+_ZOS_PROSE_WORDS = frozenset('A AN AND OR THE IS ARE NOT TO OF IN FOR WITH THIS THAT MUST WILL BE IF AS BY IT ON '
+                             'DEFAULT NULL PRIMARY KEY REFERENCES CHECK CONSTRAINT FROM WHERE SELECT TABLE COLUMN UNIQUE INDEX '
+                             'ELSE WHEN THEN END CASE JOIN GROUP ORDER HAVING UNION VALUES INTO'.split())   # + SQL clause words: never SQL leftovers
+# z/OS resource / data set names on a line of their own: IEAABD.DMPAUTH.  STGADMIN.IGG.ALTER.SMS  localnodeid.JES2.$TRCLOG.taskid.-.JESTRACE
+_ZOS_RES_RE = re.compile(r'^(?:[A-Z0-9$#@*%+-]+|[a-z]{3,12})(?:\.(?:[A-Z0-9$#@*%+-]+|[a-z]{3,12}))*\.?(?:\s+or)?$')
+# data set names in z/OS prose: SYS1.PARMLIB, SYS1.PARMLIB(JES2PARM), ACF2.MVA.OPR(MVS); every qualifier 3-8 characters, upper case
+_ZOS_DSN_RE = re.compile(
+    r"(?<![\w`/\\@.:$#*+-])[A-Z$#@][A-Z0-9$#@]{2,7}(?:\.[A-Z$#@][A-Z0-9$#@]{2,7})+(?:\([A-Za-z0-9$#@]{1,8}\))?"
+    r"(?![\w`/\\@:$#*+-]|\.[A-Za-z0-9$#@])")
+# command-line options in prose: `--password`, `-p or --password`, `--password (or -p)`; a short flag only next to a long one
+_OPT_LONG = r'--[a-z][a-z0-9]*(?:-[a-z0-9]+)*'
+_OPT_PAIR_A_RE = re.compile(r'(?<![\w`/*$.-])(-[A-Za-z]) ((?:or|and)) (%s)(?![\w-])' % _OPT_LONG)         # -p or --password
+_OPT_PAIR_B_RE = re.compile(r'(?<![\w`/*$.-])(%s) \(((?:or|and)) (-[A-Za-z])\)' % _OPT_LONG)               # --password (or -p)
+_OPT_PAIR_C_RE = re.compile(r'(?<![\w`/*$.-])(%s) ((?:or|and)) (-[A-Za-z])(?![\w-])' % _OPT_LONG)          # --password or -p
+_OPT_LONG_RE = re.compile(r'(?<![\w`/*$.=-])' + _OPT_LONG + r'(?:=[\w./:,@%-]*[\w/])?(?![\w-])')
+# a client command with its options inside parentheses: log in to the database (mariadb -u root -p)
+_DB_CLIENT_PAREN_RE = re.compile(r'(?<=\()(?:mariadb|mysql|mysqladmin|mysqldump|mariabackup|psql|sqlplus)(?:\s+-{1,2}[A-Za-z][\w-]*(?:[= ][\w./:@%-]+)?)+(?=\))')
+_ZOS_DOC_RE = re.compile(r'(?i)\b(?:z/os|zos|racf|acf2|top secret)\b')
+_ZOS_TABLE_HDR_RE = re.compile(r'^Parameter\s+Keyword\s+Value$')
+
+
+def _collapse_parens(s: str) -> Optional[str]:
+    """Replace every outermost balanced (...) group by (); None if the parentheses do not balance."""
+    depth = 0
+    res: List[str] = []
+    for ch in s:
+        if ch == '(':
+            if depth == 0:
+                res.append('(')
+            depth += 1
+        elif ch == ')':
+            if depth == 0:
+                return None
+            depth -= 1
+            if depth == 0:
+                res.append(')')
+        elif depth == 0:
+            res.append(ch)
+    return ''.join(res) if depth == 0 else None
+
+
+def _zos_keyword_line(s: str) -> bool:
+    """A line made only of upper-case keywords, `KEY(value)` groups and `KEY=VALUE` pairs (ACF2/JES2 parameters)."""
+    if len(s) > 400 or '(' not in s and '=' not in s:
+        return False
+    s = _ZOS_COMMENT_RE.sub(' ', s).strip()
+    if s.startswith('- '):
+        s = s[2:].lstrip()
+    s = _ZOS_LABEL_RE.sub('', s, count=1)
+    s = _collapse_parens(s.rstrip('.') if s.endswith(').') else s)
+    if not s:
+        return False
+    s = re.sub(r'(?<=\S)\s+\(\)', '()', s)
+    toks = s.split()
+    if not toks or not any('(' in t or '=' in t for t in toks):
+        return False
+    for t in toks:
+        if not _ZOS_TOKEN_RE.match(t) or t.rstrip(',') in _ZOS_PROSE_WORDS:
+            return False
+    return True
+
+
+def _zos_resource_name(s: str) -> bool:
+    """`IEAABD.DMPAUTH.` / `STGADMIN.IGG.ALTER.SMS`: a bare resource or data set name (needs an upper-case qualifier)."""
+    s = s.strip()
+    return bool(_ZOS_RES_RE.match(s)) and '.' in s and bool(re.search(r'[A-Z]{3}', s))
+
+
 _DATA_STRICT_RES = [re.compile(x) for x in (
     r'^-{1,2}(?:[A-Za-z]|[a-z][\w-]+)\s+\S',           # audit rules / options: -w /etc/passwd -p wa
     r'^[A-Za-z_][\w.\[\]-]*\s*=\s*\S',                # key=value, key = value, KEY="value"
@@ -601,6 +690,7 @@ class MarkdownFormatter:
     _body_start = 0     # index in the output list where the open code block's body begins
     _network = False    # True for network-device STIGs (enables Cisco IOS detection)
     _in_cli_check = False   # re-entrancy guard for the `cli%` data check in _data_strict
+    _zos_doc = False    # the front matter names z/OS, RACF or ACF2: data set names in prose are code
     _junos_doc = False  # the front matter names Juniper/Junos: relative `set <keyword> …` lines are configuration
     _cli = 'cisco-ios'  # fence language for device CLI: 'cisco-ios' for IOS-style documents, else 'shell'
     _cli_roots = False  # True for CLI-product STIGs such as NetApp ONTAP (enables CLI_ROOTS)
@@ -620,6 +710,7 @@ class MarkdownFormatter:
         self._cli = 'cisco-ios' if (not self._network or _IOS_DOC_RE.search(front_matter)) else 'shell'
         self._cli_roots = bool(_CLI_DOC_RE.search(front_matter))
         self._junos_doc = bool(re.search(r'(?i)\b(?:juniper|junos)\b', front_matter))
+        self._zos_doc = bool(_ZOS_DOC_RE.search(front_matter))
         return front_matter + self.format_body(body)
 
     @staticmethod
@@ -634,6 +725,62 @@ class MarkdownFormatter:
             else:
                 out.append(line)
         return out
+
+    def _script_lang(self, lines: List[str], idx: int, end: int) -> str:
+        """Language of a script block: the type of its first line that is not a comment."""
+        for k in range(idx, end + 1):
+            s = lines[k].strip()
+            if not s or s.startswith('#'):
+                continue
+            t = self._command_type(s)
+            if t in ('powershell', 'shell', 'sql', 'cisco-ios'):
+                return t
+            if re.match(r'^az\s+\w', s):
+                return 'shell'
+            if re.match(r'^(?:\$[\w:]+\s*=|[A-Z][a-z]+-[A-Z]\w+)', s):
+                return 'powershell'
+            return 'text'
+        return 'text'
+
+    def _script_end(self, lines: List[str], idx: int) -> int:
+        """Index of the last line of the shell script that starts with the `#!` line at `idx`.
+
+        Blank lines inside the script are kept; a heredoc runs to its delimiter (a stray character in front of it,
+        `%EOF`, is tolerated); the script ends at the last script line before a heading, `---`, a finding or a
+        sentence of prose."""
+        last = idx
+        heredoc: Optional[str] = None
+        for k in range(idx + 1, min(idx + 250, len(lines))):
+            t = lines[k]
+            s = t.strip()
+            if heredoc is not None:
+                if s == heredoc or re.match(r'^[^\w\s]{1,2}\s*%s$' % re.escape(heredoc), s):
+                    heredoc = None
+                elif _HEADING_RE.match(t) or s == '---':
+                    break
+                last = k
+                continue
+            if not s:
+                continue
+            if ((_HEADING_RE.match(t) and not _HASH_BANNER_RE.search(t)) or s == '---' or _FINDING_RE.search(s)
+                    or _STEP_RE.match(s) or re.match(r'(?i)^(?:https?|ftp)://', s)):
+                break
+            scripty = (s.startswith('#') or _SHELL_KW_RE.match(s) or self._command_type(s)
+                       or re.match(r'^[A-Za-z_]\w*=', s) or re.match(r'^(?:fi|done|esac|else|then|do|\}|\{)\b', s))
+            if not scripty and (self._looks_like_sentence(s) or _PROSE_RE.match(s)):
+                break
+            h = _HEREDOC_RE.search(s)
+            if h:
+                heredoc = h.group(1)
+            last = k
+        if heredoc is not None:             # the delimiter never came: keep only the paragraph of the `<<`
+            for k in range(idx + 1, last + 1):
+                if _HEREDOC_RE.search(lines[k]):
+                    end = k
+                    while end + 1 <= last and lines[end + 1].strip():
+                        end += 1
+                    return end
+        return last
 
     def format_body(self, body: str) -> str:
         lines = body.replace('\r\n', '\n').replace('\r', '\n').split('\n')
@@ -665,6 +812,17 @@ class MarkdownFormatter:
             if heading and active and len(heading.group(1)) < 3 \
                     and not heading.group(2).startswith('Group:'):
                 heading = None      # '# command' in rule text is a root shell prompt
+            if heading and active and len(heading.group(1)) >= 5:
+                if _HASH_BANNER_RE.search(line):
+                    heading = None          # `###### Sets the AAD Admin ... ######`: a comment banner of a script, not a heading
+                else:
+                    # a vendor sub-heading (`##### Example Monitoring Script`) inside the rule text: the section stays active
+                    fence = self._close(out, fence)
+                    self._expect_data = self._strong_data = False
+                    self._prev_prose = ''
+                    out.append(line)
+                    prev = line
+                    continue
             if heading or stripped == '---':
                 self._reg_ctx = False
                 fence = self._close(out, fence)
@@ -713,6 +871,36 @@ class MarkdownFormatter:
                     lang = 'shell' if (adoc.group(1) or '').lower() in ('bash', 'sh', 'zsh', 'shell') else 'text'
                     out.append('```' + lang)
                     out.extend(lines[idx + 2:end])
+                    out.append('```')
+                    skip_to = end
+                    self._expect_data = self._strong_data = False
+                    self._prev_prose = ''
+                    prev = ''
+                    continue
+
+            if self._banner is None and fence is None and _SHEBANG_RE.match(stripped):
+                end = self._script_end(lines, idx)
+                out.append('```shell')
+                out.extend(lines[idx:end + 1])
+                out.append('```')
+                skip_to = end
+                self._expect_data = self._strong_data = False
+                self._prev_prose = ''
+                prev = ''
+                continue
+
+            if self._banner is None and fence is None and _HASH_ONLY_RE.match(stripped):
+                k = idx                     # a comment banner (`######` / `###### title ######` / `######`) that opens a script
+                while k + 1 < len(lines) and (_HASH_ONLY_RE.match(lines[k + 1].strip())
+                                              or (_HASH_BANNER_RE.search(lines[k + 1]) and lines[k + 1].lstrip().startswith('###'))):
+                    k += 1
+                nxt = lines[k + 1].strip() if k + 1 < len(lines) else ''
+                if (nxt and not _HEADING_RE.match(lines[k + 1]) and not _FINDING_RE.search(nxt)
+                        and (self._command_type(nxt) or re.match(r'^[A-Za-z_$][\w$-]*(?:\s|=|$)', nxt))
+                        and not self._looks_like_sentence(nxt)):
+                    end = self._script_end(lines, idx)
+                    out.append('```' + self._script_lang(lines, idx, end))
+                    out.extend(lines[idx:end + 1])
                     out.append('```')
                     skip_to = end
                     self._expect_data = self._strong_data = False
@@ -882,6 +1070,13 @@ class MarkdownFormatter:
         t = mask.sub(_REL_WIN_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_REL_UNIX_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_FILENAME_RE, lambda m: '`%s`' % m.group(0), t)
+        if self._zos_doc:
+            t = mask.sub(_ZOS_DSN_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_DB_CLIENT_PAREN_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_OPT_PAIR_A_RE, lambda m: '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_PAIR_B_RE, lambda m: '`%s` (%s `%s`)' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_PAIR_C_RE, lambda m: '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_LONG_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_GUID_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_CCI_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_EXE_RE, lambda m: '`%s`' % m.group(0), t)
@@ -1093,7 +1288,8 @@ class MarkdownFormatter:
     @staticmethod
     def _looks_like_sentence(s: str) -> bool:
         words = s.split()
-        if not words or not s[0].isupper() or _PS_CMDLET_RE.match(s):
+        core = s.lstrip('`')            # a sentence that opens with a code span (`SYS1.PARMLIB` is …) is still a sentence
+        if not words or not core or not core[0].isupper() or _PS_CMDLET_RE.match(s):
             return False
         end = s.rstrip()[-1]
         if len(words) >= 5 and (end in '.?!' or MarkdownFormatter._stops(s) >= 2):
@@ -1264,6 +1460,15 @@ class MarkdownFormatter:
                 or _CERT_RE.search(line) or _PERM_RE.search(line) or self._is_acl(line)
                 or self._data_strict(line)):
             return True
+        if _ZOS_TABLE_HDR_RE.match(line.strip()):
+            nxt = next((t.strip() for t in lines[idx + 1:idx + 3] if t.strip()), '')
+            if re.match(r'^[A-Z][A-Z0-9_]{3,}\s+\S', nxt):
+                return True     # `Parameter Keyword Value` heads a table whose rows follow
+        if _zos_resource_name(line):
+            body = line.strip()
+            if body.rstrip('.').count('.') >= 1 or any(
+                    0 <= j < len(lines) and _zos_resource_name(lines[j]) for j in (idx - 1, idx + 1)):
+                return True     # IEAABD. / IEAABD.DMPAUTH. (a lone `NONE.` is prose, so one qualifier needs a neighbour)
         if (_XML_OPEN_RE.match(line.strip()) and idx + 1 < len(lines) and _XML_ATTR_RE.match(lines[idx + 1])
                 and not _FINDING_RE.search(line)):
             return True     # `<Valve className="x"` with its attributes on the following lines
@@ -1300,6 +1505,10 @@ class MarkdownFormatter:
                     return self._continues('python', lines[j], '')
             return False
         command_fence = fence in ('powershell', 'shell', 'sql', 'cisco-ios')
+        if (fence == 'text' and idx > 0 and _ZOS_TABLE_HDR_RE.match(lines[idx - 1].strip())
+                and idx + 1 < len(lines) and lines[idx + 1].strip()
+                and re.match(r'^[A-Z][A-Z0-9_]{3,}\s+\S', lines[idx + 1].strip())):
+            return True             # `Parameter Keyword Value` followed by its rows after a blank line
         for j in range(idx + 1, min(idx + 8, len(lines))):
             nxt = lines[j]
             if not nxt.strip() or (not command_fence and _CONNECTOR_RE.match(nxt)):
@@ -1355,6 +1564,8 @@ class MarkdownFormatter:
             return False
         if MarkdownFormatter._xml_line(s) or (len(s) < 2000 and any(r.match(s) for r in _ANCHORED_RES)):
             return True
+        if _zos_keyword_line(s) and not _SQL_START_RE.match(s):
+            return True         # (`SET CONTROL(GSO)` / `SHOW CLASMAP` stay SQL: command rules come first)
         if (_CLI_PERCENT_RE.match(s) or (self._network and _COMWARE_PROMPT_RE.match(s))) and not self._in_cli_check:
             self._in_cli_check = True       # _command_type calls _data_strict for the same line: do not recurse
             try:
@@ -1440,6 +1651,7 @@ class MarkdownFormatter:
                         or _FINDING_RE.search(line))
         if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
                 or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
+                or _zos_resource_name(line)
                 or self._is_acl(line) or self._is_definition(line, loose=True)
                 or self._data_strict(line)):
             return True
@@ -1479,6 +1691,8 @@ class MarkdownFormatter:
         if (_SQL_CONT_LOWER_RE.match(s) and not s.endswith('.')
                 and ((open_stmt and not _FINDING_RE.search(s)) or (_SQL_SYMBOL_RE.search(s) and self._stops(s) < 3))):
             return True                 # lower-case "and x = 1", "from t", "inner join t on ..."
+        if p.endswith(',') and _SQL_COLDEF_RE.match(s) and not s.endswith('.'):
+            return True                 # a column definition after `ADD PERIOD …,` / `col int,` (its stop words `AS`, `NOT` look like prose)
         if _SQL_OPEN_END_RE.search(p) and not s.endswith('.') and not self._looks_like_sentence(s):
             return True                 # after a trailing "," / "(" / keyword the statement goes on, however punctuated
         if _PROSE_RE.match(s) or self._looks_like_sentence(s) or self._stops(s) >= 2:
@@ -1522,7 +1736,7 @@ class MarkdownFormatter:
         if (_PERM_RE.search(s) or _CERT_RE.search(s) or _EVENT_RE.search(s)
                 or _SAMPLE_RE.search(s)):
             return True
-        if _KEY_SPACE_COLON_RE.match(s) and not s.endswith(('.', '?', '!')):
+        if _KEY_SPACE_COLON_RE.match(s) and (not s.endswith(('.', '?', '!')) or s.endswith(('...', '\u2026'))):
             return True             # output line `Install Path : /opt/ibm/db2/V10.5` under its command, whatever its first word
         if _PROSE_RE.match(s) or self._looks_like_sentence(s):
             return False
