@@ -73,7 +73,8 @@ The section ends at the next heading of level 3 or 4, at `---`, or at a `## Grou
 `Third Party Tools`, `Mitigation Control`, `Responsibility`, `IA Controls`) is a **vendor sub-heading** (`#### Roles Example 1` in MariaDB) and the section stays open across
 it; outside a content section such a heading stays off, as before. Both the section end and the sub-heading rule also reset the registry context (6.4). Inside a content
 section a line such as `# grep ...` (level 1–2 heading syntax) is a **root shell prompt**, not a heading.
-A heading of **level 5 or 6** inside a content section (`##### Example Monitoring Script`) is a vendor sub-heading too: it is copied as it is, closes an open block and the section stays active
+A heading of **level 3** is a vendor sub-heading too when the next non-blank line is not a `#### ` heading (a real rule heading `### title` is always followed by one; in the 12 STIGs checked only two Postgres lines
+(`### Change a role to nologin and disconnect the user`) are not). A heading of **level 5 or 6** inside a content section (`##### Example Monitoring Script`) is a vendor sub-heading too: it is copied as it is, closes an open block and the section stays active
 (it used to switch formatting off up to the next `####`, so the script below it and the sentence after it were not touched). A level 5–6 line that ends in `###` or more
 (`###### Sets the AAD Admin in the SQL Server using PowerShell ######`) is a comment banner of a script, not a heading (5.8).
 
@@ -299,6 +300,11 @@ A trailing `\` or `.` stays outside the span. The text is not re-spelled (`Admin
   glued to a word, `/`, `*`, `$` or `=`. A short flag is code only next to a long option: `-p or --password`, `--password or -p`, `--password (or -p)`. `-enterprise`, `-1`, `-x` on their own and vendor bold
   (`**-p** or **--password**`) are left alone. A client command with options inside parentheses is code: `(mariadb -u root -p)` (`mariadb`, `mysql`, `mysqladmin`, `mysqldump`, `mariabackup`, `psql`, `sqlplus`).
 
+- **Interpreter one-liner in a sentence**: `python -c '…'`, `python3 -c "…"`, `perl -e '…'` and `ruby -e '…'` with a quoted program are one code span (`` `python -c 'import crypt; print crypt.crypt("password", …)'` ``). The rule runs
+  before the quote rule, so a `"password"` placeholder inside the program stays literal instead of becoming bold; a later `"password"` in the sentence is bold as before.
+- **Options inside quoted text are left alone**: `'password --encrypted [password-hash]'` (a configuration line quoted in a sentence) keeps its `--encrypted`; the quote must open and close on the same line with no letter
+  or digit touching the quote marks, so an apostrophe (`the administrator's tool accepts --verbose output`) never hides an option.
+
 ### 6.5 Bold
 
 - Multi-word GUI labels and `TOOLS` (`**PowerShell**`, `**Registry Editor**`) always.
@@ -492,7 +498,7 @@ A **tag glued to the end of a sentence** (`…fit your needs.<head>`, the XSLT l
 sentence needs at least three words and the tag must have no attributes; otherwise the text is left as it is (a deliberate text change, like splitting a command from its `Add:` label).
 
 An element written over several lines starts its block at the **opening line**: a line that starts with `<Name`, carries an `attr=` and does not end in `>`
-(`<Valve className="…"`), when the next line is an `attr=…` line (indented or not). The attribute lines and the closing `/>` follow it into the block.
+(`<Valve className="…"`) or has none at all (`<defaultProxy`, .NET 4.0), when the next line is an `attr=…` line (indented or not). The attribute lines and the closing `/>` follow it into the block.
 
 ### 5.17 Juniper Junos configuration
 
@@ -590,7 +596,24 @@ All of these are `text` blocks (z/OS statements are neither shell nor SQL) and a
   `ncli rsyslog-config add-server name=[alias_of_central_host] … relp-enabled=yes|no;` after "… using the following command." is a `shell` block without a `$` prompt (10 and 1 blocks in the
   Acropolis OS STIG). Only the unambiguous names are listed: `salt` alone is an English word and stays out (`The salt used for hashing …` is prose, as is `Use the ncli utility …`).
 - `$ ncli cluster get-cvm-security-config` followed by `Enable Aide               : true` keeps the output row inside the block (5.21, `Key : value`); the given Acropolis OS file left the row outside.
-- The Acropolis AS STIG (36 fences) is reproduced exactly; neither Acropolis file contains the inline `python -c …` step or the `--password (or -p)` option text of section 11.
+- The Acropolis AS STIG (36 fences) is reproduced exactly; neither Acropolis file contains the inline `python -c …` step (it is in the AOS 5.20 OS STIG, 6.4) or the `--password (or -p)` option text (MariaDB, 6.4).
+
+### 5.24 `key -- meaning` legends
+
+A run of **three or more** lines of the form `key -- meaning` starts a `text` block: the key is one character (`r -- SELECT (read)`, `* -- grant option for preceding privilege`), a word of 2–10 letters
+(`arwdDxt -- ALL PRIVILEGES`), `word=…` (`rolename=xxxx -- privileges granted to a role`), `=…` or `/…` (`/yyyy -- role that granted this privilege`). Inside an open `text` block a legend line continues it; after a blank
+line only the strict keys continue (one character, or containing `=` or `/`), so a prose line such as `Note -- the keys are case sensitive.` after the legend stays prose. One or two such lines on their own are prose, and an
+em-dash sentence (`This applies -- as stated -- to all hosts.`) never matches. (Postgres `\dp` privilege key: 16 lines in one block instead of fragments.)
+
+### 5.25 Numbered command steps (Unix) and `ls -l` listings
+
+- **A numbered step that is only a Unix command** is one code span, like the network rule in 5.19: `2. augenrules --load` becomes ``2. `augenrules --load` ``, `1. sudo cp /usr/share/audit/sample-rules/10-base-config.rules … /etc/audit/rules.d/`
+  one span instead of a span per path. The step has to start with a strong command name (`_CMD_STRONG`, optionally after `sudo`), carry at least one option, path, `=` value or `<placeholder>`, contain no stop word
+  (`2. cat the file /etc/passwd to review it` is prose) and not end in `.`, `:`, `;` or `,`. A step with no option or path (`2. systemctl restart auditd`) and a step that does not start with the command
+  (`2. Run augenrules --load as root`) are left to the inline rules; spans an older script put round single paths collapse into the one span. Commands that are also English words (`find`) are not strong names.
+- **`ls -l` / `ls -la` output** is data without a command in front of it: a line made of a mode string (`drwx------.`, `-rw-r-----+`, `crw-rw-rw-`; an SELinux dot, `+` or `@` allowed), link count, owner, group, size (or
+  `major, minor`), `Mon dd` and a time or year, then the name, and the line `total 4512`. Both are anchored `text` lines, so a listing that follows its command stays in that command's block and one without a command gets its own.
+  `total 4512 files were found in the folder.` and `The mode drwxr-xr-x. is required.` are prose.
 
 ## 11. Known limitations
 
@@ -690,11 +713,13 @@ All of these are `text` blocks (z/OS statements are neither shell nor SQL) and a
   in prose, `-The …` style bullets (kept as prose by design), and `Use the passwd -l command` style inline commands.
   Some command-like sentences with glued text (`pfedit` lines inside prose) are left alone.
 
-- A command written inline in a numbered step (`1. Use the following command as root: python -c 'import crypt; print crypt.crypt(**password**, …)' Replacing **password** …`, Nutanix) stays
-  prose with the old-script bold in it; a stray `"` before a backtick from the old script
+- An interpreter one-liner written inline is code (6.4), but only `python`/`python3`/`perl`/`ruby` with `-c`/`-e` and a quoted program; any other command written inside a sentence stays prose.
+  A stray `"` before a backtick from the old script
   (`"`/usr/lib/tmpfiles.d/systemd.conf" file`, RB NetIM) is vendor/old-script damage and is kept.
 
 - **Scripts, banners and options (5.8, 6.4) regression**: the ten given files re-run with their fences stripped against the previous script: eight are byte-identical; MariaDB 10.x changes 8 lines (one script block, three prose lines), MariaDB Server 14 (one script block, six `(mariadb -u root -p)` lines) and Azure SQL 6 fence lines (two scripts). A fuzz of 6,000 windows differed 60 times, each window holding a `#!`, `###`, `#####`, `--option` or `(mariadb -u …)` line.
+
+- **Postgres**: `# %a = application name` comment lines of `postgresql.conf` are `shell` blocks, because every `# …` line is a root prompt (5.2); the highlighter shows them as comments either way. A rule heading of level 3 that is not followed by a `#### ` heading would be taken for a vendor sub-heading (not seen in the 12 STIGs).
 
 - **z/OS ACF2 (5.22) regression**: the fenced z/OS file, re-run with its fences stripped, reproduced itself exactly before the change; after it, no block changed language (block-level old/new comparison), 20 text blocks grew or were added (fence pairs 435 → 460), and every other line of vendor text is unchanged. Broad rules here (keyword lines, resource names) can only be diffed against this one z/OS STIG.
 
@@ -844,3 +869,11 @@ All of these are `text` blocks (z/OS statements are neither shell nor SQL) and a
 | MariaDB (both): the `#!/bin/bash` monitoring script and the sentence after it unfenced | The `##### Example Monitoring Script` heading switched formatting off up to the next `####`; with a colon lead-in the script was split into `text` + `shell` and the unterminated heredoc (`%EOF`) took the closing sentence | Level 5–6 sub-headings keep the section on (4); shebang script blocks (5.8) |
 | Azure SQL: PowerShell and Azure CLI scripts under `###### Sets the AAD Admin … ######` unfenced, `--resource-group …` options fenced as fragments | The banner line was read as a level-6 heading (formatting off) | Comment banners and the script after them are one block (5.8) |
 | MariaDB: `--password (or -p)`, `-p or --password`, `--plugin-load=…` and `(mariadb -u root -p)` (5 times) plain in prose | Options in prose had no rule | Inline option rules, short flags only beside a long option (6.4) |
+| Postgres 16: `### Change a role to nologin …` / `### Disconnecting users …` inside Fix Text switched formatting off, so the `ALTER ROLE`/`SELECT pg_terminate_backend` SQL, the cron lines and `postgresql.conf` stayed plain | A level-3 heading ends a section and the vendor used `###` as a sub-heading | A `###` that is not followed by `#### ` is a vendor sub-heading (4) |
+| Postgres 16: the `\dp` privilege key (`r -- SELECT` … `/yyyy -- role that granted this privilege`) fenced in three fragments | `key -- meaning` lines had no rule beyond two special keys | Legend rule (5.24) |
+| Postgres 16: `$ ... #!/bin/bash` monitoring script under `##### Example Monitoring Script` unfenced | Level-5 sub-heading (already fixed for MariaDB) | Same fix; the properly closed heredoc (`EOF`) ends the block (5.8) |
+| .NET 4.0: `<defaultProxy` left above its fenced attribute lines | The opening-tag rule needed an attribute on the tag line | A bare `<tag` followed by an `attr=…` line starts the block (5.16) |
+| AOS 5.20 OS: `python -c 'import crypt; print crypt.crypt(**password**, …)'` inside a numbered step plain, with the vendor placeholder bold-corrupted in it; the first version of the option rule coded `--encrypted` inside the quoted grub line `'password --encrypted [password-hash]'` | No rule for an interpreter one-liner in a sentence; the option rule did not look at quotes | Interpreter one-liner rule before the quote rule; options inside quoted text are skipped (6.4) |
+| AOS 5.20 OS (given file, older script): `ncli rsyslog-config …` and `salt-call state.sls …` unfenced, the `flags.` row outside its block, one `salt-call` block labelled `text` | Rules added for Acropolis (5.21, 5.23) | No new rule; the file is the 5.20 counterpart of the Acropolis OS STIG |
+| HYCU Protege: `2. augenrules --load` (9 times) with only `--load` coded after the option rule; `sudo augenrules --load`, `cp …` steps plain or one span per path | Numbered command steps only had the network rule | Unix numbered command steps are one span (5.25) |
+| HYCU Protege: `ls -la /var/log/audit` listings cut after `total 4512` (the `drwx------.` rows outside the block); other listings fenced by accident | No rule for `ls -l` output; the SELinux dot after the mode string | Anchored listing and `total N` rules (5.25) |

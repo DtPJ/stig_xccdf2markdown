@@ -276,6 +276,10 @@ _CLI_PERCENT_RE = re.compile(r'^cli%\s*\S')        # cli% createsnmpuser <name> 
 _NET_SET_RE = re.compile(r'^set\s+[a-z][\w-]*(?:\s+\S+){1,6}$')
 # `1. crypto pki csr ec curve_name secp384r1 common_name <common_name> country <US> ...`: a numbered step that is only a CLI command
 _STEP_CMD_RE = re.compile(r'^(\s*\d+[.)]\s+)([a-z][\w-]*(?:\s+(?:[\w.:/#@=-]+|<[^<>\n]+>)){3,})(\s*)$')
+# `2. sudo augenrules --load`: a numbered step that is only a (Unix) command with an option, a path or a placeholder
+_STEP_UNIX_CMD_RE = re.compile(
+    r'^(\s*\d+[.)]\s+)((?:sudo\s+)?(?:%s)(?:\s+(?:-{1,2}[A-Za-z][\w=.,:/@%%-]*|`[^`\n]+`|<[^<>\n]+>|[\w./~$@%%=:,+{}?-]+))+)(\s*)$' % _CMD_STRONG)
+_STEP_ARG_RE = re.compile(r'(?:^|\s)(?:-{1,2}[A-Za-z]|[^\s`]*[/=][^\s`]*|`|<)')                 # an option, a path, an `=` or a placeholder
 _CISCO_SEQ_RE = re.compile(r'^\d+\s+(?:permit|deny|remark|evaluate)\b')
 _CISCO_SINGLE = frozenset(
     'end exit commit root top abort ntp ssh line router interface logging banner aaa snmp-server '
@@ -341,6 +345,9 @@ _ANCHORED_RES = [re.compile(x) for x in (
     r'^install\s+[\w.-]+\s+/(?:s?bin)/\S+$',                                      # modprobe.d: install usb-storage /bin/true
     r'^blacklist\s+[\w.-]+$',                                                     # modprobe.d: blacklist usb-storage
     r'^[A-Za-z_][\w.]*\s*=\s*["\']?You are accessing a U\.S\. Government \(USG\) Information System',   # BANNER=You are accessing ...
+    # ls -l / ls -la output: mode (with an SELinux dot, `+` or `@`), links, owner, group, size, date, name; and its `total N` line
+    r'^[-dlcbps][-rwxsStT]{9}[.+@]?\s+\d+\s+\S+\s+\S+\s+\d+(?:,\s*\d+)?\s+[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{4}|\d{1,2}:\d{2})\s+\S.*$',
+    r'^total\s+\d+\s*$',
     # z/OS JCL: statements, //* comments and `//DSN=...` continuation lines
     r'^//\*.*$',                                                                  # //* Sample procedure ...
     r'^//[A-Z0-9$#@]{0,8}\s+(?:JOB|EXEC|DD|PROC|PEND|SET|OUTPUT|INCLUDE|JCLLIB|IF|ELSE|ENDIF|CNTL|ENDCNTL|XMIT)\b.*$',   # //STEP1 EXEC PGM=X
@@ -373,6 +380,20 @@ _OPT_PAIR_C_RE = re.compile(r'(?<![\w`/*$.-])(%s) ((?:or|and)) (-[A-Za-z])(?![\w
 _OPT_LONG_RE = re.compile(r'(?<![\w`/*$.=-])' + _OPT_LONG + r'(?:=[\w./:,@%-]*[\w/])?(?![\w-])')
 # a client command with its options inside parentheses: log in to the database (mariadb -u root -p)
 _DB_CLIENT_PAREN_RE = re.compile(r'(?<=\()(?:mariadb|mysql|mysqladmin|mysqldump|mariabackup|psql|sqlplus)(?:\s+-{1,2}[A-Za-z][\w-]*(?:[= ][\w./:@%-]+)?)+(?=\))')
+# an interpreter one-liner inside a sentence: python -c 'import crypt; print crypt.crypt("password", ...)'
+_INLINE_INTERP_RE = re.compile(r"""(?<![\w`/.-])(?:python3?|perl|ruby)\s+-[ce]\s+(?:'[^'\n]+'|"[^"\n]+")""")
+_QUOTE_SPAN_RES = (re.compile(r"(?<![\w])'[^'\n]*'(?![\w])"), re.compile(r'"[^"\n]*"'))
+
+
+def _inside_quotes(m: 're.Match') -> bool:
+    """True when the match lies inside a quoted stretch of its line ('password --encrypted [hash]'): vendor literal text."""
+    for rx in _QUOTE_SPAN_RES:
+        for q in rx.finditer(m.string):
+            if q.start() < m.start() and m.end() <= q.end():
+                return True
+    return False
+
+
 _ZOS_DOC_RE = re.compile(r'(?i)\b(?:z/os|zos|racf|acf2|top secret)\b')
 _ZOS_TABLE_HDR_RE = re.compile(r'^Parameter\s+Keyword\s+Value$')
 
@@ -452,6 +473,10 @@ _DATA_STRICT_RES = [re.compile(x) for x in (
 _XML_LINE_RE = re.compile(r'^<(?:/?[A-Za-z][\w:.-]*|\?[A-Za-z]|!--|![A-Z]).*>$')
 # the first line of an element written over several lines: `<Valve className="x"` ... `  prefix="access"` ... `/>`
 _XML_OPEN_RE = re.compile(r'^<[A-Za-z][\w:.-]*\s+[\w:.-]+\s*=.*(?<![>.:?!])$')
+_XML_BARE_OPEN_RE = re.compile(r'^<[A-Za-z][\w:.-]*$')                       # <defaultProxy   (its attributes follow on the next lines)
+# `r -- SELECT (read)`, `arwdDxt -- ALL PRIVILEGES`, `* -- grant option`, `/yyyy -- role that granted it`: a legend of `key -- meaning` lines
+_LEGEND_RE = re.compile(r'^(?:[A-Za-z*]|[A-Za-z]{2,10}(?:=\S*)?|=\S+|/\S+) -- \S.*$')
+_LEGEND_STRICT_RE = re.compile(r'^(?:[A-Za-z*]|[A-Za-z]{2,10}=\S*|=\S+|/\S+) -- \S.*$')   # a key of one character, or with `=` or `/`
 _XML_ATTR_RE = re.compile(r'^\s*[\w:.-]+\s*=\s*\S')
 _OUTPUT_INTRO_RE = re.compile(
     r'(?i)\b(?:output|results?|similar to|following (?:lines?|rules?|keywords?|values?|entries|'
@@ -726,6 +751,14 @@ class MarkdownFormatter:
                 out.append(line)
         return out
 
+    @staticmethod
+    def _followed_by_h4(lines: List[str], idx: int) -> bool:
+        """True when the next non-blank line after `lines[idx]` is a `#### ` heading (or there is none)."""
+        for k in range(idx + 1, len(lines)):
+            if lines[k].strip():
+                return lines[k].startswith('#### ')
+        return True
+
     def _script_lang(self, lines: List[str], idx: int, end: int) -> str:
         """Language of a script block: the type of its first line that is not a comment."""
         for k in range(idx, end + 1):
@@ -812,7 +845,9 @@ class MarkdownFormatter:
             if heading and active and len(heading.group(1)) < 3 \
                     and not heading.group(2).startswith('Group:'):
                 heading = None      # '# command' in rule text is a root shell prompt
-            if heading and active and len(heading.group(1)) >= 5:
+            if (heading and active and (len(heading.group(1)) >= 5
+                                       or (len(heading.group(1)) == 3 and not self._followed_by_h4(lines, idx)))):
+                # (a real rule heading `### title` is always followed by `#### …`; one inside the rule text is the vendor's)
                 if _HASH_BANNER_RE.search(line):
                     heading = None          # `###### Sets the AAD Admin ... ######`: a comment banner of a script, not a heading
                 else:
@@ -1019,6 +1054,12 @@ class MarkdownFormatter:
             if sc and sc.group(2).count('<') >= 2 and not any(w.lower() in _STOPWORDS for w in sc.group(2).split()):
                 return '%s`%s`%s' % (sc.group(1), sc.group(2), sc.group(3))     # the whole command, not one span per placeholder
 
+        su = _STEP_UNIX_CMD_RE.match(line)
+        if (su and not su.group(2).rstrip().endswith(('.', ':', ';', ','))
+                and _STEP_ARG_RE.search(re.sub(r'^(?:sudo\s+)?\S+', '', su.group(2), count=1))
+                and not any(w.lower() in _STOPWORDS for w in re.sub(r'`[^`\n]*`', ' ', su.group(2)).split())):
+            return '%s`%s`%s' % (su.group(1), su.group(2).replace('`', ''), su.group(3))     # the whole command, not one span per path
+
         mask = _Masker()
         t = line
         if self._reg_ctx or _REG_CTX_RE.search(line):
@@ -1044,6 +1085,7 @@ class MarkdownFormatter:
         t = mask.sub(_KEY_PH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_XML_RE, lambda m: '`%s`' % m.group(0).strip(), t)
         t = mask.sub(_ASSIGN_RE, lambda m: '`%s`' % mask.restore(m.group(0)).replace('`', ''), t)   # address="<ipAddress>": one span
+        t = mask.sub(_INLINE_INTERP_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_QUOTED_REG_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_SHARE_RE, lambda m: '`%s`' % m.group(1), t)
         t = mask.sub(_QUOTED_RE, self._render_quoted, t)
@@ -1073,10 +1115,10 @@ class MarkdownFormatter:
         if self._zos_doc:
             t = mask.sub(_ZOS_DSN_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_DB_CLIENT_PAREN_RE, lambda m: '`%s`' % m.group(0), t)
-        t = mask.sub(_OPT_PAIR_A_RE, lambda m: '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
-        t = mask.sub(_OPT_PAIR_B_RE, lambda m: '`%s` (%s `%s`)' % (m.group(1), m.group(2), m.group(3)), t)
-        t = mask.sub(_OPT_PAIR_C_RE, lambda m: '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
-        t = mask.sub(_OPT_LONG_RE, lambda m: '`%s`' % m.group(0), t)
+        t = mask.sub(_OPT_PAIR_A_RE, lambda m: m.group(0) if _inside_quotes(m) else '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_PAIR_B_RE, lambda m: m.group(0) if _inside_quotes(m) else '`%s` (%s `%s`)' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_PAIR_C_RE, lambda m: m.group(0) if _inside_quotes(m) else '`%s` %s `%s`' % (m.group(1), m.group(2), m.group(3)), t)
+        t = mask.sub(_OPT_LONG_RE, lambda m: m.group(0) if _inside_quotes(m) else '`%s`' % m.group(0), t)
         t = mask.sub(_GUID_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_CCI_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_EXE_RE, lambda m: '`%s`' % m.group(0), t)
@@ -1464,13 +1506,19 @@ class MarkdownFormatter:
             nxt = next((t.strip() for t in lines[idx + 1:idx + 3] if t.strip()), '')
             if re.match(r'^[A-Z][A-Z0-9_]{3,}\s+\S', nxt):
                 return True     # `Parameter Keyword Value` heads a table whose rows follow
+        if _LEGEND_RE.match(line.strip()):
+            run = 0
+            while idx + run < len(lines) and _LEGEND_RE.match(lines[idx + run].strip()):
+                run += 1
+            if run >= 3:
+                return True     # `r -- SELECT` / `w -- UPDATE` / `a -- INSERT`: a legend of three or more lines
         if _zos_resource_name(line):
             body = line.strip()
             if body.rstrip('.').count('.') >= 1 or any(
                     0 <= j < len(lines) and _zos_resource_name(lines[j]) for j in (idx - 1, idx + 1)):
                 return True     # IEAABD. / IEAABD.DMPAUTH. (a lone `NONE.` is prose, so one qualifier needs a neighbour)
-        if (_XML_OPEN_RE.match(line.strip()) and idx + 1 < len(lines) and _XML_ATTR_RE.match(lines[idx + 1])
-                and not _FINDING_RE.search(line)):
+        if ((_XML_OPEN_RE.match(line.strip()) or _XML_BARE_OPEN_RE.match(line.strip())) and idx + 1 < len(lines)
+                and _XML_ATTR_RE.match(lines[idx + 1]) and not _FINDING_RE.search(line)):
             return True     # `<Valve className="x"` with its attributes on the following lines
         if _PATH_START_RE.match(line) and (len(line.split()) <= 4 or line.rstrip()[-1] not in '.:?!'
                                            and len(line.split()) <= 6):
@@ -1652,6 +1700,7 @@ class MarkdownFormatter:
         if (self._list_data(line) or _EVENT_RE.search(line) or _SAMPLE_RE.search(line)
                 or _CERT_RE.search(line) or _PATH_START_RE.match(line) or _PERM_RE.search(line)
                 or _zos_resource_name(line)
+                or (_LEGEND_RE.match(line.strip()) if not after_blank else _LEGEND_STRICT_RE.match(line.strip()))
                 or self._is_acl(line) or self._is_definition(line, loose=True)
                 or self._data_strict(line)):
             return True
