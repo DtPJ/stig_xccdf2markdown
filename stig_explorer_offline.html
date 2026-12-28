@@ -1,0 +1,2180 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STIG Explorer (100% Offline)</title>
+    <style>
+        :root {
+            --bg-main: #f8fafc; --bg-surface: #ffffff; --bg-subtle: #f1f5f9; --bg-hover: #e2e8f0;
+            --bg-code: #0f172a; --bg-inline-code: #e2e8f0; --text-primary: #0f172a; --text-secondary: #334155;
+            --text-muted: #64748b; --border-color: #cbd5e1; --accent-blue: #2563eb; --accent-blue-hover: #1d4ed8;
+            --accent-emerald: #10b981; --accent-purple: #8b5cf6; --shadow-sm: 0 1px 2px 0 rgba(0,0,0,0.05);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.1); --highlight-bg: #fef08a; --highlight-text: #854d0e;
+            --diff-add-bg: #dcfce7; --diff-add-text: #166534; --diff-add-border: #86efac;
+            --diff-del-bg: #fee2e2; --diff-del-text: #991b1b; --diff-del-border: #fca5a5;
+        }
+        html.dark {
+            --bg-main: #0f172a; --bg-surface: #1e293b; --bg-subtle: #090d16; --bg-hover: #334155;
+            --bg-code: #090d16; --bg-inline-code: #334155; --text-primary: #f8fafc; --text-secondary: #cbd5e1;
+            --text-muted: #94a3b8; --border-color: #334155; --accent-blue: #3b82f6; --accent-blue-hover: #2563eb;
+            --accent-emerald: #10b981; --accent-purple: #a78bfa; --shadow-sm: 0 1px 2px 0 rgba(0,0,0,0.3);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.4); --highlight-bg: #854d0e; --highlight-text: #fef08a;
+            --diff-add-bg: rgba(16,185,129,0.28); --diff-add-text: #6ee7b7; --diff-add-border: rgba(52,211,153,0.45);
+            --diff-del-bg: rgba(239,68,68,0.28); --diff-del-text: #fca5a5; --diff-del-border: rgba(248,113,113,0.45);
+        }
+        .diff-add { background-color: var(--diff-add-bg); color: var(--diff-add-text); border: 1px solid var(--diff-add-border); padding: 1px 4px; border-radius: 4px; font-weight: 700; }
+        .diff-removed { background-color: var(--diff-del-bg); color: var(--diff-del-text); border: 1px solid var(--diff-del-border); padding: 1px 4px; border-radius: 4px; text-decoration: line-through; opacity: 0.9; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: var(--bg-main); color: var(--text-primary); display: flex; height: 100vh; overflow: hidden; }
+        button, input { font-family: inherit; }
+        .hidden { display: none !important; }
+        .svg-icon { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
+
+        /* Left Rail */
+        .activity-rail { width: 56px; background-color: #020617; border-right: 1px solid #1e293b; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0; z-index: 30; flex-shrink: 0; }
+        .rail-group { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+        .rail-btn { width: 40px; height: 40px; border-radius: 8px; background: transparent; border: 1px solid transparent; color: #94a3b8; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.15s; position: relative; }
+        .rail-btn:hover { background-color: #1e293b; color: #fff; }
+        .rail-btn.active-blue { background-color: rgba(37,99,235,0.2); color: #60a5fa; border-color: rgba(59,130,246,0.35); }
+        .rail-btn.active-emerald { background-color: rgba(16,185,129,0.2); color: #34d399; border-color: rgba(16,185,129,0.35); }
+        .rail-btn.active-purple { background-color: rgba(139,92,246,0.2); color: #a78bfa; border-color: rgba(139,92,246,0.35); }
+
+        /* Sidebar */
+        .sidebar-pane { width: 320px; background-color: #0f172a; color: #e2e8f0; border-right: 1px solid #1e293b; display: flex; flex-direction: column; height: 100%; transition: width 0.25s ease-in-out; overflow: hidden; flex-shrink: 0; z-index: 20; }
+        .sidebar-pane.collapsed { width: 0 !important; border-right: none; }
+        .sidebar-inner { width: 320px; display: flex; flex-direction: column; height: 100%; }
+        .sidebar-header { height: 56px; padding: 0 16px; border-bottom: 1px solid #1e293b; background-color: rgba(2,6,23,0.5); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+        .sidebar-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; display: flex; align-items: center; gap: 8px; }
+        .sidebar-search-box { padding: 12px; border-bottom: 1px solid #1e293b; }
+        .search-input-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+        .search-input-wrap svg { position: absolute; left: 10px; color: #64748b; pointer-events: none; width: 14px; height: 14px; fill: currentColor; }
+        .sidebar-input { width: 100%; padding: 7px 10px 7px 30px; background-color: #1e293b; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 12px; outline: none; }
+        .sidebar-input:focus { border-color: #3b82f6; }
+        .sidebar-bar { padding: 8px 12px; font-size: 10px; font-weight: 700; text-transform: uppercase; color: #94a3b8; background-color: rgba(2,6,23,0.35); border-bottom: 1px solid #1e293b; display: flex; justify-content: space-between; align-items: center; }
+        .sidebar-subbar { padding: 6px 12px; font-size: 10px; color: #94a3b8; background-color: rgba(2,6,23,0.15); border-bottom: 1px solid rgba(30,41,59,0.6); }
+        .link-btn { background: none; border: none; color: #60a5fa; font-size: 11px; font-weight: 600; cursor: pointer; }
+        .link-btn:hover { text-decoration: underline; }
+        .preset-chip { display: inline-flex; align-items: center; gap: 4px; background: rgba(59,130,246,0.15); border: 1px solid rgba(59,130,246,0.3); border-radius: 4px; padding: 2px 6px; font-size: 10px; color: #60a5fa; cursor: pointer; }
+        .preset-chip:hover { background: rgba(59,130,246,0.28); color: #fff; }
+        .preset-del { color: #ef4444; font-weight: 800; padding-left: 2px; cursor: pointer; }
+        .file-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+        .file-item { display: flex; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: #cbd5e1; font-size: 12px; gap: 10px; }
+        .file-item:hover { background-color: rgba(30,41,59,0.8); }
+        .file-item.selected { background-color: #2563eb; color: #fff; font-weight: 600; }
+        .file-item input[type="checkbox"] { width: 14px; height: 14px; cursor: pointer; accent-color: #3b82f6; flex-shrink: 0; }
+        .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* Main Viewport & Header */
+        .main-viewport { flex: 1; display: flex; flex-direction: column; height: 100%; overflow: hidden; position: relative; }
+        .top-header { height: 56px; background-color: var(--bg-surface) !important; border-bottom: 1px solid var(--border-color); padding: 0 24px; display: flex; align-items: center; justify-content: space-between; box-shadow: var(--shadow-sm); flex-shrink: 0; gap: 12px; z-index: 15; position: relative; }
+        .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .active-title { font-size: 14px; font-weight: 600; color: var(--text-primary); max-width: 320px; }
+        .header-controls { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+        .pill-group { display: flex; background-color: var(--bg-subtle); padding: 3px; border-radius: 8px; border: 1px solid var(--border-color); gap: 2px; }
+        .pill-btn { padding: 4px 10px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text-muted); font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }
+        .pill-btn.active { background-color: var(--bg-surface); color: var(--accent-blue); border-color: var(--border-color); font-weight: 700; box-shadow: var(--shadow-sm); }
+        .top-search-input { width: 210px; padding: 6px 10px 6px 30px; background-color: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-primary); font-size: 12px; outline: none; }
+        .top-search-input:focus { border-color: var(--accent-blue); }
+        .viewer-container { flex: 1; overflow-y: auto; padding: 20px 32px; width: 100%; height: calc(100vh - 56px); position: relative; z-index: 1; }
+        .content-max-width { max-width: 1024px; margin: 0 auto; }
+
+        /* Buttons & Welcome */
+        .welcome-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; gap: 14px; }
+        .primary-btn { padding: 9px 16px; background-color: var(--accent-blue); color: #fff; border: none; border-radius: 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+        .primary-btn:hover { background-color: var(--accent-blue-hover); }
+        .secondary-btn { padding: 9px 16px; background-color: var(--bg-subtle); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+        .secondary-btn:hover { background-color: var(--bg-hover); }
+        .issm-action-btn { padding: 5px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-color); background-color: var(--bg-subtle); color: var(--text-primary); transition: all 0.15s; }
+        .issm-action-btn:hover { background-color: var(--bg-hover); border-color: var(--accent-blue); color: var(--accent-blue); }
+
+        /* Dashboard */
+        .dashboard-container { display: flex; flex-direction: column; max-width: 1024px; margin: 0 auto; overflow: visible; }
+        .dashboard-banner { padding: 18px 24px; background: linear-gradient(90deg, #1e3a8a, #0f172a); color: #fff; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-shrink: 0; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; flex-shrink: 0; }
+        .stat-card { background-color: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; padding: 14px 18px; display: flex; align-items: center; gap: 16px; box-shadow: var(--shadow-sm); transition: transform 0.15s, border-color 0.15s; }
+        .stat-card.interactive { cursor: pointer; }
+        .stat-card.interactive:hover { transform: translateY(-2px); border-color: var(--accent-blue); box-shadow: var(--shadow-md); }
+        .stat-card.interactive.active-filter { border-color: var(--accent-blue) !important; background-color: var(--bg-subtle) !important; box-shadow: var(--shadow-md); transform: scale(1.02); }
+        .stat-label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); }
+        .stat-value { font-size: 22px; font-weight: 800; margin-top: 2px; }
+        .dashboard-readme-card { background-color: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 14px; padding: 18px 22px; display: flex; flex-direction: column; height: auto; overflow: visible; margin-top: 4px; margin-bottom: 24px; }
+        .readme-header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; }
+        .readme-title { font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 6px; }
+        .dashboard-readme-scroll { height: auto; overflow: visible; }
+
+        /* STIG-Level Accordion Collapse Styling */
+        .stig-accordion-header {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 10px 16px; background-color: rgba(59, 130, 246, 0.08);
+            border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 8px;
+            color: #60a5fa; font-weight: 700; font-size: 12.5px; margin-bottom: 12px;
+            cursor: pointer; user-select: none; transition: background-color 0.15s ease;
+        }
+        .stig-accordion-header:hover { background-color: rgba(59, 130, 246, 0.16); }
+        .stig-accordion-chevron { font-size: 11px; display: inline-block; transition: transform 0.2s ease; margin-right: 6px; }
+        .stig-accordion-content { transition: display 0.2s ease; }
+
+        /* Rule Cards with Windowed Virtualization */
+        .stig-file-section { margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color); }
+        .stig-file-section:last-child { border-bottom: none; }
+        .stig-group-card { background-color: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; margin-bottom: 14px; overflow: hidden; box-shadow: var(--shadow-sm); content-visibility: auto; contain-intrinsic-size: auto 62px; }
+        .card-header { padding: 14px 20px; background-color: var(--bg-subtle); cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        .card-header:hover { background-color: var(--bg-hover); }
+        .card-header-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
+        .card-chevron { color: var(--text-muted); margin-top: 3px; font-size: 11px; flex-shrink: 0; width: 12px; display: inline-block; }
+        .group-pill { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; background-color: rgba(37,99,235,0.12); color: #3b82f6; border: 1px solid rgba(59,130,246,0.25); padding: 2px 8px; border-radius: 4px; }
+        .srg-pill { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; background-color: rgba(16,185,129,0.12); color: #10b981; border: 1px solid rgba(16,185,129,0.25); padding: 2px 8px; border-radius: 4px; }
+        .file-pill { font-size: 10px; font-weight: 600; background-color: var(--bg-hover); color: var(--text-secondary); padding: 2px 8px; border-radius: 4px; }
+        .card-rule-title { font-size: 13.5px; font-weight: 700; color: var(--text-primary); line-height: 1.4; margin-top: 4px; }
+        .card-body { padding: 18px 22px; border-top: 1px solid var(--border-color); }
+        .sev-badge { font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; color: #fff; flex-shrink: 0; }
+        .badge-cat-i { background-color: #ef4444; }
+        .badge-cat-ii { background-color: #f59e0b; }
+        .badge-cat-iii { background-color: #3b82f6; }
+        .stig-highlight { background-color: var(--highlight-bg); color: var(--highlight-text); padding: 1px 3px; border-radius: 3px; font-weight: 700; }
+
+        /* Typography & Code Copy Button on Hover */
+        .prose h1 { font-size: 20px; font-weight: 800; color: var(--text-primary); margin: 6px 0 14px; padding-bottom: 6px; border-bottom: 2px solid var(--border-color); }
+        .prose h2, .prose h3 { display: none !important; }
+        .prose h4 { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 16px 0 4px; }
+        .prose p { font-size: 13.5px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px; }
+        .readme-prose h1 { font-size: 18px; font-weight: 800; color: var(--text-primary); margin: 6px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--border-color); margin-bottom: 8px; }
+        .readme-prose h2 { display: block !important; font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 14px 0 6px; border-bottom: 1px solid var(--border-color); padding-bottom: 3px; }
+        .readme-prose h3 { display: block !important; font-size: 13.5px; font-weight: 700; color: var(--accent-blue); margin: 10px 0 4px; }
+        .readme-prose h4 { font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 8px 0 2px; }
+        .readme-prose p { font-size: 13px; color: var(--text-secondary); line-height: 1.55; margin-bottom: 8px; }
+        .prose a, .readme-prose a { color: var(--accent-blue); text-decoration: underline; font-weight: 600; }
+        .prose a:hover, .readme-prose a:hover { color: var(--accent-blue-hover); }
+        .prose ol, .readme-prose ol { padding-left: 24px; margin-bottom: 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; list-style-type: decimal; }
+        .prose ul, .readme-prose ul { padding-left: 24px; margin-bottom: 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; list-style-type: disc; }
+        .prose li, .readme-prose li { margin-bottom: 4px; padding-left: 4px; }
+        .code-block-wrapper { position: relative; margin-bottom: 12px; }
+        .prose pre, .readme-prose pre { background-color: var(--bg-code); color: #f8fafc; padding: 14px 16px; padding-right: 76px; border-radius: 8px; overflow-x: auto; margin-bottom: 0; font-family: monospace; font-size: 12.5px; line-height: 1.5; border: 1px solid #1e293b; }
+        .copy-code-btn { position: absolute; top: 8px; right: 8px; background-color: rgba(30,41,59,0.85); color: #cbd5e1; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: all 0.15s ease, opacity 0.2s ease; user-select: none; z-index: 5; opacity: 0; pointer-events: none; }
+        .code-block-wrapper:hover .copy-code-btn { opacity: 1; pointer-events: auto; }
+        .copy-code-btn:hover { background-color: #334155; color: #ffffff; border-color: #60a5fa; }
+        .copy-code-btn.copied { background-color: rgba(16,185,129,0.25); color: #34d399; border-color: rgba(16,185,129,0.5); }
+        .prose code, .readme-prose code { background-color: var(--bg-inline-code); color: var(--text-primary); padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; }
+        .prose pre code, .readme-prose pre code { background: transparent !important; color: inherit !important; padding: 0; }
+        .prose hr, .readme-prose hr { border: 0; border-top: 1px solid var(--border-color); margin: 14px 0; }
+
+        /* Tables & Delta Cards */
+        .markdown-table-wrapper { width: 100%; overflow-x: auto; margin: 14px 0 18px 0; border-radius: 8px; border: 1px solid var(--border-color); }
+        .markdown-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
+        .markdown-table th { background-color: var(--bg-subtle); color: var(--text-primary); font-weight: 700; padding: 9px 12px; border-bottom: 2px solid var(--border-color); border-right: 1px solid var(--border-color); }
+        .markdown-table th:last-child { border-right: none; }
+        .markdown-table td { padding: 8px 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-color); border-right: 1px solid var(--border-color); line-height: 1.5; }
+        .markdown-table td:last-child { border-right: none; }
+        .markdown-table tr:last-child td { border-bottom: none; }
+        .markdown-table tbody tr:hover { background-color: var(--bg-hover); }
+        .delta-card { background-color: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow-sm); content-visibility: auto; contain-intrinsic-size: auto 96px; }
+        .window-sentinel { text-align: center; padding: 16px; font-size: 11.5px; color: var(--text-muted); }
+        .drop-highlight { border: 2px dashed #3b82f6 !important; background-color: rgba(59,130,246,0.08) !important; }
+        .kb-focused { outline: 2px solid var(--accent-blue) !important; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(59,130,246,0.18) !important; }
+
+        @media print {
+            body { height: auto; overflow: visible; background: #fff !important; color: #000 !important; }
+            .activity-rail, .sidebar-pane, .top-header, .primary-btn, .secondary-btn, .issm-action-btn, .copy-code-btn, .window-sentinel { display: none !important; }
+            .viewer-container { height: auto; overflow: visible; padding: 0; }
+            .dashboard-banner { background: #eee !important; color: #000 !important; }
+            .stig-accordion-content { display: block !important; }
+            .stig-group-card, .delta-card { content-visibility: visible !important; border: 1px solid #ccc !important; break-inside: avoid; margin-bottom: 16px; }
+            .card-body { display: block !important; }
+            .card-chevron, .stig-accordion-chevron { display: none !important; }
+        }
+    </style>
+</head>
+<body>
+
+    <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden" />
+    <input type="file" id="multiFileInput" multiple accept=".md,.markdown,.txt" class="hidden" />
+    <input type="file" id="presetImportFile" accept=".json" class="hidden" />
+
+    <!-- Activity Rail -->
+    <nav class="activity-rail">
+        <div class="rail-group">
+            <button id="homeBtn" class="rail-btn active-emerald" title="Go to Workspace Home">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+            </button>
+            <button id="explorerToggleBtn" class="rail-btn active-blue" title="Toggle Explorer Sidebar">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zm4 14V6H4v12h4zm2 0h10V6H10v12z"/></svg>
+            </button>
+            <button id="quickSelectFolderBtn" class="rail-btn" title="Choose STIG Folder">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"/></svg>
+            </button>
+            <button id="quickToggleCardsBtn" class="rail-btn" title="Cycle: Collapse All -> Expand STIGs -> Expand Everything">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></svg>
+            </button>
+            <button id="deltaEngineBtn" class="rail-btn" title="Quarterly Benchmark Delta Engine (Baseline A vs B)">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M2 3h20v18H2V3zm10 16h8V5h-8v14zm-8 0h6V5H4v14z"/></svg>
+            </button>
+        </div>
+        <div class="rail-group">
+            <button id="exportCsvBtn" class="rail-btn" title="Export Findings to CSV">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
+            </button>
+            <button id="quickThemeBtn" class="rail-btn" title="Switch Dark / Light Theme" style="color:#fbbf24;">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1z"/></svg>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Sidebar Explorer -->
+    <aside id="sidebarPane" class="sidebar-pane">
+        <div class="sidebar-inner">
+            <div class="sidebar-header">
+                <div class="sidebar-title">
+                    <svg class="svg-icon" style="color:#3b82f6" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>
+                    <span>STIG Explorer</span>
+                </div>
+                <button id="closeSidebarChevronBtn" class="rail-btn" style="width:28px;height:28px;" title="Slide Left">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+                </button>
+            </div>
+            <div class="sidebar-search-box">
+                <div class="search-input-wrap">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+                    <input type="text" id="fileSearch" class="sidebar-input" placeholder="Filter files..." />
+                </div>
+            </div>
+            <div class="sidebar-bar">
+                <span>Files (<span id="fileCount">0</span>)</span>
+                <div style="display:flex;gap:8px;">
+                    <button id="sidebarSelectAllBtn" class="link-btn">All</button>
+                    <span style="color:#475569">|</span>
+                    <button id="sidebarClearAllBtn" class="link-btn" style="color:#94a3b8;">Clear</button>
+                </div>
+            </div>
+            <div class="sidebar-subbar">
+                <span>Check boxes to view multiple STIGs together</span>
+            </div>
+            <div class="sidebar-subbar" style="display:flex; flex-direction:column; gap:6px; border-bottom:1px solid #1e293b;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-weight:700; text-transform:uppercase; font-size:9.5px; color:#94a3b8;">Saved Presets</span>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <button id="savePresetBtn" class="link-btn" style="color: var(--accent-emerald); font-size:10.5px;" title="Save current file selection as a preset">+ Save</button>
+                        <span style="color:#475569;">|</span>
+                        <button id="exportPresetsBtn" class="link-btn" style="color: #60a5fa; font-size:10.5px;" title="Export presets backup to JSON">Export</button>
+                        <span style="color:#475569;">|</span>
+                        <button id="importPresetsBtn" class="link-btn" style="color: #a78bfa; font-size:10.5px;" title="Import presets backup from JSON">Import</button>
+                    </div>
+                </div>
+                <div id="presetButtons" style="display:flex; flex-wrap:wrap; gap:4px;"></div>
+            </div>
+            <div id="fileList" class="file-list">
+                <div style="text-align:center;padding:32px 16px;color:#64748b;font-size:12px;">
+                    No STIG files loaded.<br><br>
+                    <button id="sidebarInitialUploadBtn" class="primary-btn" style="font-size:11px;padding:7px 12px;margin-bottom:8px;">Select STIGs Folder</button><br>
+                    <button id="sidebarSelectFilesBtn" class="secondary-btn" style="font-size:11px;padding:7px 12px;">Or Select Files Directly</button>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Viewport -->
+    <main class="main-viewport">
+        <header class="top-header">
+            <div class="header-left">
+                <button id="topBarExpandBtn" class="rail-btn hidden" style="width:30px;height:30px;" title="Open Explorer">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+                </button>
+                <h2 id="activeFileName" class="active-title truncate">Workspace Home</h2>
+            </div>
+            <div id="topBarControls" class="header-controls">
+                <div class="pill-group">
+                    <button id="fieldFullBtn" class="pill-btn active">Full Text</button>
+                    <button id="fieldRuleBtn" class="pill-btn">Rule ID</button>
+                    <button id="fieldStigBtn" class="pill-btn">STIG ID</button>
+                    <button id="fieldSrgBtn" class="pill-btn">SRG ID</button>
+                </div>
+                <div class="pill-group">
+                    <button id="scopeFileBtn" class="pill-btn">Selected</button>
+                    <button id="scopeGlobalBtn" class="pill-btn active">All STIGs</button>
+                </div>
+                <div class="search-input-wrap">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg>
+                    <input type="text" id="contentSearch" class="top-search-input" placeholder="Search across all STIG rules..." />
+                </div>
+                <div id="severityFilterTabs" class="pill-group">
+                    <button id="btn-all" class="pill-btn active">All</button>
+                    <button id="btn-cat-i" class="pill-btn">CAT I</button>
+                    <button id="btn-cat-ii" class="pill-btn">CAT II</button>
+                    <button id="btn-cat-iii" class="pill-btn">CAT III</button>
+                </div>
+                <div style="display:flex;gap:4px;">
+                    <button id="quickCopyTriageBtn" class="issm-action-btn" title="Copy Current Findings Summary to Clipboard">
+                        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                        <span>Copy Summary</span>
+                    </button>
+                    <button id="quickPrintBtn" class="issm-action-btn" title="Print Current Findings / Briefing">
+                        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s-.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <div id="viewerContainer" class="viewer-container">
+            <div id="welcomeScreen" class="welcome-screen">
+                <h2 style="font-size:22px;font-weight:800;">STIG Explorer (100% Offline)</h2>
+                <p style="font-size:13px;color:var(--text-muted);max-width:520px;line-height:1.5;">
+                    Select your local directory of STIG files, choose multiple files directly, or drag and drop your files or folder onto this window.
+                </p>
+                <div style="display:flex;gap:12px;margin-top:8px;flex-wrap:wrap;justify-content:center;">
+                    <button id="welcomeUploadBtn" class="primary-btn">Choose STIG Folder</button>
+                    <button id="welcomeFilesBtn" class="secondary-btn">Select Files Directly (Ctrl+A)</button>
+                    <button id="welcomeViewDocBtn" class="secondary-btn">View Workspace Documentation</button>
+                </div>
+            </div>
+
+            <div id="homeDashboard" class="dashboard-container hidden">
+                <div class="dashboard-banner">
+                    <div>
+                        <h2 style="font-size:18px;font-weight:800;margin-bottom:2px;">STIG Workspace Dashboard</h2>
+                        <p style="font-size:11.5px;color:#cbd5e1;">Overview of all loaded STIG guides &bull; Click any category card to filter all rules</p>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button id="dashboardUploadBtn" class="primary-btn" style="padding:8px 14px;font-size:11px;">Reload Folder</button>
+                    </div>
+                </div>
+                <div class="stats-grid">
+                    <div id="cardStatTotal" class="stat-card interactive" title="Click to view all findings">
+                        <div><div class="stat-label">Total STIGs</div><div id="statTotalStigs" class="stat-value">0</div></div>
+                    </div>
+                    <div id="cardStatCatI" class="stat-card interactive" title="Click to filter CAT I findings across all STIGs">
+                        <div><div class="stat-label" style="color:#ef4444;">CAT I (High)</div><div id="statCatI" class="stat-value" style="color:#ef4444;">0</div></div>
+                    </div>
+                    <div id="cardStatCatII" class="stat-card interactive" title="Click to filter CAT II findings across all STIGs">
+                        <div><div class="stat-label" style="color:#f59e0b;">CAT II (Medium)</div><div id="statCatII" class="stat-value" style="color:#f59e0b;">0</div></div>
+                    </div>
+                    <div id="cardStatCatIII" class="stat-card interactive" title="Click to filter CAT III findings across all STIGs">
+                        <div><div class="stat-label" style="color:#3b82f6;">CAT III (Low)</div><div id="statCatIII" class="stat-value" style="color:#3b82f6;">0</div></div>
+                    </div>
+                </div>
+                <div id="dashboardReadmeCard" class="dashboard-readme-card hidden">
+                    <div class="readme-header-bar">
+                        <span class="readme-title">
+                            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+                            <span>README.md</span>
+                        </span>
+                        <span style="font-size:10px;color:var(--text-muted);">Workspace Documentation</span>
+                    </div>
+                    <div id="dashboardReadmeScroll" class="dashboard-readme-scroll readme-prose"></div>
+                </div>
+            </div>
+
+            <div id="deltaEngineContainer" class="content-max-width hidden" style="display:flex; flex-direction:column; gap:16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid var(--border-color);">
+                    <div>
+                        <h2 style="font-size:16px;font-weight:800;">Quarterly Benchmark Delta Engine</h2>
+                        <p style="font-size:12px;color:var(--text-muted);">Compare Baseline A (Old) vs. Baseline B (New) to track changes</p>
+                    </div>
+                    <button id="exportDeltaCsvBtn" class="secondary-btn" style="padding:6px 12px;font-size:11px;">Export Delta to CSV</button>
+                </div>
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-bottom:12px;">
+                    <div style="background-color: var(--bg-surface); padding:16px; border-radius:12px; border:1px solid var(--border-color);">
+                        <h3 style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--accent-blue);">Baseline A (Older Release)</h3>
+                        <input type="file" id="deltaFolderInputA" webkitdirectory directory multiple class="hidden" />
+                        <button onclick="document.getElementById('deltaFolderInputA').click()" class="secondary-btn" style="width:100%; justify-content:center;">Select Folder A</button>
+                        <div id="statusBaselineA" style="font-size:12px; color:var(--text-muted); margin-top:8px;">0 files loaded</div>
+                    </div>
+                    <div style="background-color: var(--bg-surface); padding:16px; border-radius:12px; border:1px solid var(--border-color);">
+                        <h3 style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--accent-emerald);">Baseline B (Newer Release)</h3>
+                        <input type="file" id="deltaFolderInputB" webkitdirectory directory multiple class="hidden" />
+                        <button onclick="document.getElementById('deltaFolderInputB').click()" class="secondary-btn" style="width:100%; justify-content:center;">Select Folder B</button>
+                        <div id="statusBaselineB" style="font-size:12px; color:var(--text-muted); margin-top:8px;">0 files loaded</div>
+                    </div>
+                </div>
+                <div style="display:flex; gap:8px; justify-content:center; margin-bottom:12px;">
+                    <button id="runDeltaBtn" class="primary-btn" style="padding:10px 24px; font-weight:700;">Compare Baselines</button>
+                    <button id="clearDeltaBaselinesBtn" class="secondary-btn" style="padding:10px 24px; font-weight:700;">Clear Baselines</button>
+                </div>
+                <div class="stats-grid" style="grid-template-columns: repeat(4, 1fr);">
+                    <div id="cardDeltaAdded" class="stat-card interactive" style="border-left: 4px solid var(--accent-emerald);" title="Click to filter Added rules">
+                        <div><div class="stat-label" style="color:var(--accent-emerald);">Added</div><div id="deltaAddedCount" class="stat-value" style="color:var(--accent-emerald);">0</div></div>
+                    </div>
+                    <div id="cardDeltaRemoved" class="stat-card interactive" style="border-left: 4px solid #ef4444;" title="Click to filter Removed rules">
+                        <div><div class="stat-label" style="color:#ef4444;">Removed</div><div id="deltaRemovedCount" class="stat-value" style="color:#ef4444;">0</div></div>
+                    </div>
+                    <div id="cardDeltaShifted" class="stat-card interactive" style="border-left: 4px solid var(--accent-purple);" title="Click to filter Severity Shifts">
+                        <div><div class="stat-label" style="color:var(--accent-purple);">Severity Shifts</div><div id="deltaShiftedCount" class="stat-value" style="color:var(--accent-purple);">0</div></div>
+                    </div>
+                    <div id="cardDeltaModified" class="stat-card interactive" style="border-left: 4px solid var(--accent-blue);" title="Click to filter Content Modified rules">
+                        <div><div class="stat-label" style="color:var(--accent-blue);">Content Modified</div><div id="deltaModifiedCount" class="stat-value" style="color:var(--accent-blue);">0</div></div>
+                    </div>
+                </div>
+                <div style="background-color: var(--bg-surface); border:1px solid var(--border-color); border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <h3 style="font-size:14px; font-weight:700;">Difference Details & Side-by-Side Diffs</h3>
+                        <button id="clearDeltaFilterBtn" class="link-btn hidden" style="font-size:12px; color:var(--accent-blue); font-weight:600;">Clear Filter</button>
+                    </div>
+                    <div id="deltaResultsList" style="display:flex; flex-direction:column; gap:12px;">
+                        <div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">Upload Baseline folders above and click 'Compare Baselines' to show diff results.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="content-max-width">
+                <div id="globalResultsPane" class="hidden" style="margin-bottom:24px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--border-color);margin-bottom:12px;">
+                        <span style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Global Findings</span>
+                        <span id="globalResultsCount" class="group-pill">0 matches</span>
+                    </div>
+                    <div id="globalResultsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+                </div>
+                <article id="stigContent" class="prose hidden"></article>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const DEFAULT_EMBEDDED_README = `# 🛡️ STIG Explorer
+
+**STIG Explorer** is a lightweight, zero-backend, single-page HTML application designed to parse, filter, and display Defense Information Systems Agency (DISA) Security Technical Implementation Guide (STIG) Markdown files (\`*xccdf.md\`).
+
+All file parsing and indexing execute **100% locally inside your browser sandbox** using the HTML5 FileReader and Directory APIs—no STIG data is ever transmitted over the network.
+
+🔗 **Project Repository:** [STIG Explorer GitHub Repository](https://github.com/your-org/stig-explorer)
+
+---
+
+## ✨ Core Features
+
+| Feature | Description |
+|---|---|
+| **Local Folder Ingestion** | Point the app to a local directory of STIG \`.md\` or \`.txt\` files to load and index dozens of STIGs in a single operation. |
+| **Workspace Home Dashboard** | Displays aggregate metrics across your entire folder (Total STIGs, CAT I, CAT II, and CAT III rule counts) plus an embedded documentation viewer with clickable hyperlink support. |
+| **Saved Selection Presets (Export/Import)** | Save frequently audited STIG combinations in the sidebar and export/import them as portable \`.json\` backups across air-gapped workstations. |
+| **STIG-Level Accordion Collapse (3-State Toggle)** | Multi-STIG presets default to collapsed on load; click the activity rail toggle to cycle: Collapse All -> Expand STIGs -> Expand Everything. |
+| **Windowed & Lazy Rule Cards** | Uses native CSS \`content-visibility: auto\`, lazy body hydration, and \`IntersectionObserver\` windowed lists to keep memory low and scrolling at 60 FPS. |
+| **One-Click Code Block Copy** | Every check or fix command block includes a floating **Copy** button on hover for fast terminal execution. |
+| **Scoped & Global Search** | Search across all folder STIGs at once or limit queries to currently selected STIGs, with 200ms debouncing, tokenized inverted index, and keyword highlighting. |
+| **Targeted Field Filters** | Restrict searches specifically to **Full Text**, **Rule ID** (\`SV-XXXXXXrXXXXXX_rule\`), **STIG ID** (\`XX-XX-XXXXXX\`), or **SRG ID** (\`SRG-OS-XXXXXX\`). |
+| **Quarterly Benchmark Delta Engine** | Compare Baseline A vs. Baseline B folders via an Inline Web Worker (with one-click Clear Baselines reset) to detect Added, Removed, Severity Shifted, and Content Modified rules. |
+| **Executive Reporting & Export** | Instantly export filtered findings to CSV or copy clean markdown summaries for AO briefing packets. |
+| **Keyboard Navigation** | Press \`/\` to focus search, \`J\` / \`K\` to move between visible cards, \`Enter\` to toggle/open the focused card, and \`Esc\` to blur search or return to Workspace Home. |
+`;
+
+        let filesData = {};
+        let readmeContent = DEFAULT_EMBEDDED_README;
+        let globalIndex = [];
+        let invertedIndexMap = new Map();
+        let selectedFiles = new Set();
+        let currentSeverityFilter = "ALL";
+        let isSidebarOpen = true;
+        let searchScope = "global";
+        let searchField = "text";
+
+        // 3-State Cycle for Multi-STIG Views:
+        // 0 = Collapse All (STIG headers & inner cards collapsed)
+        // 1 = Expand STIG Headers (STIG headers expanded, inner cards collapsed)
+        // 2 = Expand Everything (STIG headers & inner cards fully expanded)
+        let quickToggleState = 0;
+
+        const WINDOW_BATCH_SIZE = 50;
+        let globalListObserver = null;
+        let deltaListObserver = null;
+
+        function debounce(func, wait) {
+            let timeout;
+            return function(...args) {
+                clearTimeout(timeout);
+                timeout = setTimeout(() => func.apply(this, args), wait);
+            };
+        }
+
+        function hydrateCardBody(card) {
+            if (!card || card._hydrated) return;
+            const body = card.querySelector('.card-body');
+            if (body && card._rawBodyHtml !== undefined) {
+                body.innerHTML = card._rawBodyHtml;
+                card._hydrated = true;
+            }
+        }
+
+        function hydrateAllVisibleCards() {
+            document.querySelectorAll('.stig-group-card').forEach(card => {
+                if (card.style.display !== 'none') hydrateCardBody(card);
+            });
+        }
+
+        function buildInvertedIndex(ruleIdx, textContent) {
+            const words = textContent.toLowerCase().replace(/[^\w\s-]/g, ' ').split(/\s+/);
+            for (let i = 0; i < words.length; i++) {
+                const word = words[i];
+                if (word.length < 2) continue;
+                let set = invertedIndexMap.get(word);
+                if (!set) { set = new Set(); invertedIndexMap.set(word, set); }
+                set.add(ruleIdx);
+            }
+        }
+
+        let deltaWorker = null;
+        try {
+            const workerCode = `
+                self.onmessage = function(e) {
+                    const { action, data } = e.data;
+                    if (action === 'reconcile') {
+                        const { baselineAIndex, baselineBIndex } = data;
+                        const deltaReport = [];
+                        let addedCount = 0, removedCount = 0, shiftedCount = 0, modifiedCount = 0;
+                        for (const vId in baselineBIndex) {
+                            const bRule = baselineBIndex[vId];
+                            if (!baselineAIndex[vId]) {
+                                addedCount++;
+                                deltaReport.push({ vId, status: "Added", rule: bRule, detail: "Rule added in Baseline B" });
+                            } else {
+                                const aRule = baselineAIndex[vId];
+                                if (aRule.severity !== bRule.severity) {
+                                    shiftedCount++;
+                                    deltaReport.push({ vId, status: "Severity Shift", rule: bRule, detail: "Severity shifted from " + aRule.severity + " to " + bRule.severity });
+                                } else {
+                                    const aTitle = stripMarkdownFormatting(aRule.ruleTitle);
+                                    const bTitle = stripMarkdownFormatting(bRule.ruleTitle);
+                                    const aCheck = stripMarkdownFormatting(aRule.checkContent);
+                                    const bCheck = stripMarkdownFormatting(bRule.checkContent);
+                                    const aFix = stripMarkdownFormatting(aRule.fixText);
+                                    const bFix = stripMarkdownFormatting(bRule.fixText);
+                                    if (aTitle !== bTitle || aCheck !== bCheck || aFix !== bFix) {
+                                        modifiedCount++;
+                                        const changes = [];
+                                        if (aTitle !== bTitle) changes.push("Title");
+                                        if (aCheck !== bCheck) changes.push("Check Content");
+                                        if (aFix !== bFix) changes.push("Fix Text");
+                                        deltaReport.push({
+                                            vId, status: "Content Modified", rule: bRule, oldRule: aRule,
+                                            detail: "Modified: " + changes.join(", "),
+                                            precomputedDiffs: {
+                                                title: aTitle !== bTitle ? renderWordDiff(aTitle, bTitle) : null,
+                                                check: aCheck !== bCheck ? renderWordDiff(aCheck, bCheck) : null,
+                                                fix: aFix !== bFix ? renderWordDiff(aFix, bFix) : null
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        for (const vId in baselineAIndex) {
+                            if (!baselineBIndex[vId]) {
+                                removedCount++;
+                                deltaReport.push({ vId, status: "Removed", rule: baselineAIndex[vId], detail: "Rule removed in Baseline B" });
+                            }
+                        }
+                        self.postMessage({ action: 'reconcileComplete', results: { deltaReport, addedCount, removedCount, shiftedCount, modifiedCount } });
+                    }
+                };
+                function stripMarkdownFormatting(text) {
+                    if (!text) return "";
+                    return String(text).replace(/\\*\\*|__/g, "").replace(/\\*|_/g, "").replace(/\`/g, "").replace(/~~/g, "").replace(/\\s+/g, " ").trim();
+                }
+                function escapeHtml(str) {
+                    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                }
+                function renderWordDiff(oldStr, newStr) {
+                    const oldStrClean = String(oldStr || ""), newStrClean = String(newStr || "");
+                    if (oldStrClean.length > 8000 || newStrClean.length > 8000) return { oldHtml: escapeHtml(oldStrClean), newHtml: escapeHtml(newStrClean) };
+                    const oldWords = oldStrClean.split(/(\\s+)/).filter(Boolean), newWords = newStrClean.split(/(\\s+)/).filter(Boolean);
+                    const dp = Array(oldWords.length + 1).fill(null).map(() => Array(newWords.length + 1).fill(0));
+                    for (let i = 1; i <= oldWords.length; i++) {
+                        for (let j = 1; j <= newWords.length; j++) {
+                            if (oldWords[i-1] === newWords[j-1]) dp[i][j] = dp[i-1][j-1] + 1;
+                            else dp[i][j] = Math.max(dp[i-1][j], dp[i][j-1]);
+                        }
+                    }
+                    let i = oldWords.length, j = newWords.length;
+                    const oldHtml = [], newHtml = [];
+                    while (i > 0 || j > 0) {
+                        if (i > 0 && j > 0 && oldWords[i-1] === newWords[j-1]) {
+                            oldHtml.unshift(escapeHtml(oldWords[i-1])); newHtml.unshift(escapeHtml(newWords[j-1])); i--; j--;
+                        } else if (j > 0 && (i === 0 || dp[i][j-1] >= dp[i-1][j])) {
+                            if (/^\\s+$/.test(newWords[j-1])) newHtml.unshift(escapeHtml(newWords[j-1]));
+                            else newHtml.unshift('<mark class="diff-add">' + escapeHtml(newWords[j-1]) + '</mark>');
+                            j--;
+                        } else {
+                            if (/^\\s+$/.test(oldWords[i-1])) oldHtml.unshift(escapeHtml(oldWords[i-1]));
+                            else oldHtml.unshift('<mark class="diff-removed">' + escapeHtml(oldWords[i-1]) + '</mark>');
+                            i--;
+                        }
+                    }
+                    return { oldHtml: oldHtml.join(""), newHtml: newHtml.join("") };
+                }
+            `;
+            const blob = new Blob([workerCode], { type: "application/javascript" });
+            deltaWorker = new Worker(URL.createObjectURL(blob));
+            deltaWorker.onmessage = function(e) {
+                if (e.data && e.data.action === 'reconcileComplete') {
+                    const { deltaReport: rep, addedCount, removedCount, shiftedCount, modifiedCount } = e.data.results;
+                    deltaReport = rep;
+                    document.getElementById('deltaAddedCount').textContent = addedCount;
+                    document.getElementById('deltaRemovedCount').textContent = removedCount;
+                    document.getElementById('deltaShiftedCount').textContent = shiftedCount;
+                    document.getElementById('deltaModifiedCount').textContent = modifiedCount;
+                    renderDeltaList();
+                }
+            };
+        } catch (err) { deltaWorker = null; }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            if (window.location.protocol.startsWith('http')) {
+                fetch('README.md').then(r => r.ok ? r.text() : Promise.reject()).then(t => { readmeContent = t; updateReadmeContainers(); }).catch(() => updateReadmeContainers());
+            } else { updateReadmeContainers(); }
+
+            window.addEventListener('beforeprint', hydrateAllVisibleCards);
+
+            document.getElementById('folderInput').addEventListener('change', handleFileListUpload);
+            document.getElementById('multiFileInput').addEventListener('change', handleFileListUpload);
+            document.getElementById('quickSelectFolderBtn').addEventListener('click', () => document.getElementById('folderInput').click());
+            document.getElementById('welcomeUploadBtn').addEventListener('click', () => document.getElementById('folderInput').click());
+            document.getElementById('sidebarInitialUploadBtn').addEventListener('click', () => document.getElementById('folderInput').click());
+            document.getElementById('dashboardUploadBtn').addEventListener('click', () => document.getElementById('folderInput').click());
+            document.getElementById('welcomeFilesBtn').addEventListener('click', () => document.getElementById('multiFileInput').click());
+            document.getElementById('sidebarSelectFilesBtn').addEventListener('click', () => document.getElementById('multiFileInput').click());
+            document.getElementById('welcomeViewDocBtn').addEventListener('click', showHomeDashboard);
+
+            document.getElementById('homeBtn').addEventListener('click', showHomeDashboard);
+            document.getElementById('explorerToggleBtn').addEventListener('click', toggleSidebar);
+            document.getElementById('closeSidebarChevronBtn').addEventListener('click', toggleSidebar);
+            document.getElementById('topBarExpandBtn').addEventListener('click', toggleSidebar);
+            document.getElementById('quickThemeBtn').addEventListener('click', toggleTheme);
+            document.getElementById('quickToggleCardsBtn').addEventListener('click', toggleAllCardsQuick);
+            document.getElementById('deltaEngineBtn').addEventListener('click', showDeltaEngineView);
+            document.getElementById('deltaFolderInputA').addEventListener('change', (e) => loadBaselineFolder(e, 'A'));
+            document.getElementById('deltaFolderInputB').addEventListener('change', (e) => loadBaselineFolder(e, 'B'));
+            document.getElementById('cardDeltaAdded').addEventListener('click', () => filterDelta('Added'));
+            document.getElementById('cardDeltaRemoved').addEventListener('click', () => filterDelta('Removed'));
+            document.getElementById('cardDeltaShifted').addEventListener('click', () => filterDelta('Severity Shift'));
+            document.getElementById('cardDeltaModified').addEventListener('click', () => filterDelta('Content Modified'));
+            document.getElementById('clearDeltaFilterBtn').addEventListener('click', clearDeltaFilter);
+            document.getElementById('runDeltaBtn').addEventListener('click', reconcileBaselines);
+            document.getElementById('clearDeltaBaselinesBtn').addEventListener('click', clearDeltaBaselines);
+            document.getElementById('exportDeltaCsvBtn').addEventListener('click', exportDeltaToCsv);
+            document.getElementById('exportCsvBtn').addEventListener('click', exportFindingsToCsv);
+            document.getElementById('quickCopyTriageBtn').addEventListener('click', copyTriageSummaryToClipboard);
+            document.getElementById('quickPrintBtn').addEventListener('click', () => { hydrateAllVisibleCards(); window.print(); });
+            document.getElementById('sidebarSelectAllBtn').addEventListener('click', selectAllFiles);
+            document.getElementById('sidebarClearAllBtn').addEventListener('click', showHomeDashboard);
+
+            document.getElementById('savePresetBtn').addEventListener('click', saveCurrentSelectionAsPreset);
+            document.getElementById('exportPresetsBtn').addEventListener('click', exportPresets);
+            document.getElementById('importPresetsBtn').addEventListener('click', () => document.getElementById('presetImportFile').click());
+            document.getElementById('presetImportFile').addEventListener('change', importPresets);
+            renderPresets();
+
+            document.getElementById('fieldFullBtn').addEventListener('click', () => setSearchField('text'));
+            document.getElementById('fieldRuleBtn').addEventListener('click', () => setSearchField('ruleId'));
+            document.getElementById('fieldStigBtn').addEventListener('click', () => setSearchField('stigId'));
+            document.getElementById('fieldSrgBtn').addEventListener('click', () => setSearchField('srgId'));
+            document.getElementById('scopeFileBtn').addEventListener('click', () => setSearchScope('file'));
+            document.getElementById('scopeGlobalBtn').addEventListener('click', () => setSearchScope('global'));
+            document.getElementById('btn-all').addEventListener('click', () => filterSeverity('ALL'));
+            document.getElementById('btn-cat-i').addEventListener('click', () => filterSeverity('CAT I'));
+            document.getElementById('btn-cat-ii').addEventListener('click', () => filterSeverity('CAT II'));
+            document.getElementById('btn-cat-iii').addEventListener('click', () => filterSeverity('CAT III'));
+
+            document.getElementById('cardStatTotal').addEventListener('click', () => { setSearchScope('global'); filterSeverity('ALL'); document.getElementById('contentSearch').value = ""; handleSearch(); });
+            document.getElementById('cardStatCatI').addEventListener('click', () => { setSearchScope('global'); filterSeverity('CAT I'); handleSearch(); });
+            document.getElementById('cardStatCatII').addEventListener('click', () => { setSearchScope('global'); filterSeverity('CAT II'); handleSearch(); });
+            document.getElementById('cardStatCatIII').addEventListener('click', () => { setSearchScope('global'); filterSeverity('CAT III'); handleSearch(); });
+
+            document.getElementById('fileSearch').addEventListener('input', filterFiles);
+            document.getElementById('contentSearch').addEventListener('input', debounce(handleSearch, 200));
+
+            window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop-highlight'); });
+            window.addEventListener('dragleave', (e) => { if (e.clientX === 0 && e.clientY === 0) document.body.classList.remove('drop-highlight'); });
+            window.addEventListener('drop', (e) => {
+                e.preventDefault(); document.body.classList.remove('drop-highlight');
+                if (e.dataTransfer && e.dataTransfer.files.length) processUploadedFiles(Array.from(e.dataTransfer.files));
+            });
+
+            document.addEventListener('keydown', handleGlobalKeydown);
+        });
+
+        let kbFocusedElement = null;
+
+        function clearKbFocus() {
+            if (kbFocusedElement) {
+                kbFocusedElement.classList.remove('kb-focused');
+                kbFocusedElement = null;
+            }
+        }
+
+        function getNavigableCards() {
+            const stigContent = document.getElementById('stigContent');
+            if (stigContent && !stigContent.classList.contains('hidden')) {
+                return Array.from(stigContent.querySelectorAll('.stig-group-card')).filter(card => {
+                    if (card.style.display === 'none') return false;
+                    const sec = card.closest('.stig-file-section');
+                    if (sec && sec.style.display === 'none') return false;
+                    const acc = card.closest('.stig-accordion-content');
+                    if (acc && acc.classList.contains('hidden')) return false;
+                    return true;
+                });
+            }
+            const globalPane = document.getElementById('globalResultsPane');
+            if (globalPane && !globalPane.classList.contains('hidden')) {
+                return Array.from(document.querySelectorAll('#globalResultsList .stat-card.interactive'));
+            }
+            const deltaPane = document.getElementById('deltaEngineContainer');
+            if (deltaPane && !deltaPane.classList.contains('hidden')) {
+                return Array.from(document.querySelectorAll('#deltaResultsList .delta-card'));
+            }
+            return [];
+        }
+
+        function handleGlobalKeydown(e) {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+            const activeEl = document.activeElement;
+            const isTyping = activeEl && (
+                activeEl.tagName === 'INPUT' ||
+                activeEl.tagName === 'TEXTAREA' ||
+                activeEl.isContentEditable
+            );
+
+            if (e.key === 'Escape') {
+                if (isTyping) {
+                    activeEl.blur();
+                    e.preventDefault();
+                } else {
+                    clearKbFocus();
+                    if (Object.keys(filesData).length > 0 || !document.getElementById('deltaEngineContainer').classList.contains('hidden')) {
+                        showHomeDashboard();
+                    }
+                    e.preventDefault();
+                }
+                return;
+            }
+
+            if (isTyping) return;
+
+            if (e.key === '/') {
+                e.preventDefault();
+                const searchInput = document.getElementById('contentSearch');
+                if (searchInput) {
+                    searchInput.focus();
+                    searchInput.select();
+                }
+                return;
+            }
+
+            const keyLower = e.key.toLowerCase();
+            if (keyLower === 'j' || keyLower === 'k') {
+                const cards = getNavigableCards();
+                if (!cards.length) return;
+                e.preventDefault();
+
+                let idx = kbFocusedElement ? cards.indexOf(kbFocusedElement) : -1;
+                if (keyLower === 'j') {
+                    idx = idx < cards.length - 1 ? idx + 1 : 0;
+                } else {
+                    idx = idx > 0 ? idx - 1 : cards.length - 1;
+                }
+
+                clearKbFocus();
+                kbFocusedElement = cards[idx];
+                kbFocusedElement.classList.add('kb-focused');
+                kbFocusedElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+
+            if ((e.key === 'Enter' || e.key === ' ') && kbFocusedElement && document.body.contains(kbFocusedElement)) {
+                if (kbFocusedElement.classList.contains('stig-group-card')) {
+                    e.preventDefault();
+                    const header = kbFocusedElement.querySelector('.card-header');
+                    if (header) header.click();
+                } else if (kbFocusedElement.classList.contains('stat-card')) {
+                    e.preventDefault();
+                    kbFocusedElement.click();
+                }
+            }
+        }
+
+        function clearDeltaBaselines() {
+            if (deltaListObserver) { deltaListObserver.disconnect(); deltaListObserver = null; }
+            baselineAData = {}; baselineBData = {}; baselineAIndex = {}; baselineBIndex = {}; deltaReport = [];
+            currentDeltaFilter = null;
+            document.getElementById('deltaFolderInputA').value = "";
+            document.getElementById('deltaFolderInputB').value = "";
+            document.getElementById('statusBaselineA').textContent = "0 files loaded";
+            document.getElementById('statusBaselineB').textContent = "0 files loaded";
+            document.getElementById('deltaAddedCount').textContent = "0";
+            document.getElementById('deltaRemovedCount').textContent = "0";
+            document.getElementById('deltaShiftedCount').textContent = "0";
+            document.getElementById('deltaModifiedCount').textContent = "0";
+            document.getElementById('cardDeltaAdded').classList.remove('active-filter');
+            document.getElementById('cardDeltaRemoved').classList.remove('active-filter');
+            document.getElementById('cardDeltaShifted').classList.remove('active-filter');
+            document.getElementById('cardDeltaModified').classList.remove('active-filter');
+            document.getElementById('clearDeltaFilterBtn').classList.add('hidden');
+            document.getElementById('deltaResultsList').innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">Upload Baseline folders above and click 'Compare Baselines' to show diff results.</div>`;
+        }
+
+        function saveCurrentSelectionAsPreset() {
+            if (selectedFiles.size === 0) {
+                alert("Please check at least one STIG file in the sidebar before saving a preset.");
+                return;
+            }
+            const name = prompt("Enter a short name for this STIG preset group (e.g., 'Web Stack' or 'RHEL Core'):");
+            if (!name || !name.trim()) return;
+            let presets = {};
+            try { presets = JSON.parse(localStorage.getItem('stig_explorer_presets') || '{}'); } catch (e) { presets = {}; }
+            presets[name.trim()] = Array.from(selectedFiles);
+            try { localStorage.setItem('stig_explorer_presets', JSON.stringify(presets)); } catch (e) {}
+            renderPresets();
+        }
+
+        function renderPresets() {
+            const container = document.getElementById('presetButtons');
+            if (!container) return;
+            container.innerHTML = "";
+            let presets = {};
+            try { presets = JSON.parse(localStorage.getItem('stig_explorer_presets') || '{}'); } catch (e) { presets = {}; }
+            const names = Object.keys(presets);
+            if (names.length === 0) {
+                container.innerHTML = `<span style="font-size:10px; color:#64748b;">None saved yet</span>`;
+                return;
+            }
+            names.forEach(name => {
+                const chip = document.createElement('span');
+                chip.className = 'preset-chip';
+                chip.title = `Select ${presets[name].length} saved STIG(s): ${presets[name].join(', ')}`;
+                const label = document.createElement('span');
+                label.textContent = name;
+                chip.onclick = () => {
+                    const available = presets[name].filter(f => filesData[f] !== undefined);
+                    if (available.length === 0) {
+                        alert(`None of the files in preset "${name}" are currently loaded in the workspace.`);
+                        return;
+                    }
+                    selectedFiles = new Set(available);
+                    renderSelectedFiles();
+                };
+                const del = document.createElement('span');
+                del.className = 'preset-del';
+                del.innerHTML = '&times;';
+                del.title = `Delete preset "${name}"`;
+                del.onclick = (e) => {
+                    e.stopPropagation();
+                    delete presets[name];
+                    try { localStorage.setItem('stig_explorer_presets', JSON.stringify(presets)); } catch (err) {}
+                    renderPresets();
+                };
+                chip.appendChild(label);
+                chip.appendChild(del);
+                container.appendChild(chip);
+            });
+        }
+
+        function exportPresets() {
+            let presets = {};
+            try { presets = JSON.parse(localStorage.getItem('stig_explorer_presets') || '{}'); } catch (e) { presets = {}; }
+            if (Object.keys(presets).length === 0) {
+                alert("No saved presets to export. Save at least one preset first.");
+                return;
+            }
+            const blob = new Blob([JSON.stringify(presets, null, 2)], { type: "application/json;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `stig_explorer_presets_backup_${new Date().toISOString().slice(0,10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function importPresets(e) {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const imported = JSON.parse(evt.target.result);
+                    if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
+                        throw new Error("Invalid preset structure");
+                    }
+                    let existing = {};
+                    try { existing = JSON.parse(localStorage.getItem('stig_explorer_presets') || '{}'); } catch (err) { existing = {}; }
+                    let count = 0;
+                    for (const key of Object.keys(imported)) {
+                        if (Array.isArray(imported[key])) {
+                            existing[key] = imported[key].map(String);
+                            count++;
+                        }
+                    }
+                    if (count === 0) throw new Error("No valid preset arrays found");
+                    try { localStorage.setItem('stig_explorer_presets', JSON.stringify(existing)); } catch (err) {}
+                    renderPresets();
+                    alert(`Successfully imported ${count} preset group(s).`);
+                } catch (err) {
+                    alert("Invalid preset backup file. Expected a JSON object mapping preset names to file lists.");
+                } finally {
+                    e.target.value = "";
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function copyCodeBlock(btn) {
+            const wrapper = btn.closest('.code-block-wrapper');
+            if (!wrapper) return;
+            const codeEl = wrapper.querySelector('code');
+            if (!codeEl) return;
+            const textToCopy = codeEl.textContent || "";
+            const showCopiedFeedback = () => {
+                const span = btn.querySelector('span');
+                const origText = span ? span.textContent : "Copy";
+                btn.classList.add('copied');
+                if (span) span.textContent = "Copied!";
+                setTimeout(() => { btn.classList.remove('copied'); if (span) span.textContent = origText; }, 2000);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(textToCopy).then(showCopiedFeedback).catch(() => fallbackCopyText(textToCopy, showCopiedFeedback));
+            } else { fallbackCopyText(textToCopy, showCopiedFeedback); }
+        }
+
+        function fallbackCopyText(text, callback) {
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); if (callback) callback(); } catch (err) { alert("Failed to copy code block."); }
+            document.body.removeChild(ta);
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebarPane');
+            const toggleBtn = document.getElementById('explorerToggleBtn');
+            const topExpandBtn = document.getElementById('topBarExpandBtn');
+            isSidebarOpen = !isSidebarOpen;
+            if (isSidebarOpen) {
+                sidebar.classList.remove('collapsed'); toggleBtn.classList.add('active-blue'); topExpandBtn.classList.add('hidden');
+            } else {
+                sidebar.classList.add('collapsed'); toggleBtn.classList.remove('active-blue'); topExpandBtn.classList.remove('hidden');
+            }
+        }
+
+        function toggleTheme() { document.documentElement.classList.toggle('dark'); }
+
+        function handleFileListUpload(event) {
+            const files = event.target.files;
+            if (!files || !files.length) return;
+            processUploadedFiles(Array.from(files));
+        }
+
+        function processUploadedFiles(rawFiles) {
+            const validFiles = rawFiles.filter(f => !f.name.startsWith('.') && /\.(md|markdown|txt)$/i.test(f.name));
+            if (validFiles.length === 0) {
+                alert(`No valid Markdown (.md) or text (.txt) files found.\nDetected ${rawFiles.length} file(s) in total.`);
+                return;
+            }
+            filesData = {}; globalIndex = []; invertedIndexMap.clear(); selectedFiles.clear();
+            let loadedCount = 0;
+            validFiles.forEach(file => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    try {
+                        const content = e.target.result;
+                        if (/^readme\.(md|markdown|txt)$/i.test(file.name.trim())) { readmeContent = content; }
+                        else { filesData[file.name] = content; indexSTIGRules(file.name, content); }
+                    } catch (err) { console.error("Error parsing file " + file.name + ":", err); }
+                    finally { loadedCount++; if (loadedCount === validFiles.length) finalizeFolderLoading(); }
+                };
+                reader.onerror = function() { loadedCount++; if (loadedCount === validFiles.length) finalizeFolderLoading(); };
+                reader.readAsText(file);
+            });
+        }
+
+        function safeExtractText(val) { return (val === null || val === undefined) ? "" : String(val); }
+        function safeSplit(str, separator, limit) { return safeExtractText(str).split(separator, limit); }
+
+        function renderWordDiff(oldStr, newStr) {
+            const oldStrClean = safeExtractText(oldStr), newStrClean = safeExtractText(newStr);
+            if (oldStrClean.length > 8000 || newStrClean.length > 8000) return { oldHtml: escapeHtml(oldStrClean), newHtml: escapeHtml(newStrClean) };
+            const oldWords = oldStrClean.split(/(\s+)/).filter(Boolean), newWords = newStrClean.split(/(\s+)/).filter(Boolean);
+            const dp = Array(oldWords.length + 1).fill(null).map(() => Array(newWords.length + 1).fill(0));
+            for (let i = 1; i <= oldWords.length; i++) {
+                for (let j = 1; j <= newWords.length; j++) {
+                    if (oldWords[i-1] === newWords[j-1]) dp[i][j] = dp[i-1][j-1] + 1;
+                    else dp[i][j] = Math.max(dp[i-1][j], dp[i][j-1]);
+                }
+            }
+            let i = oldWords.length, j = newWords.length;
+            let oldHtml = [], newHtml = [];
+            while (i > 0 || j > 0) {
+                if (i > 0 && j > 0 && oldWords[i-1] === newWords[j-1]) {
+                    oldHtml.unshift(escapeHtml(oldWords[i-1])); newHtml.unshift(escapeHtml(newWords[j-1])); i--; j--;
+                } else if (j > 0 && (i === 0 || dp[i][j-1] >= dp[i-1][j])) {
+                    if (/^\s+$/.test(newWords[j-1])) newHtml.unshift(escapeHtml(newWords[j-1]));
+                    else newHtml.unshift(`<mark class="diff-add">${escapeHtml(newWords[j-1])}</mark>`);
+                    j--;
+                } else {
+                    if (/^\s+$/.test(oldWords[i-1])) oldHtml.unshift(escapeHtml(oldWords[i-1]));
+                    else oldHtml.unshift(`<mark class="diff-removed">${escapeHtml(oldWords[i-1])}</mark>`);
+                    i--;
+                }
+            }
+            return { oldHtml: oldHtml.join(""), newHtml: newHtml.join("") };
+        }
+
+        let baselineAData = {}, baselineBData = {}, baselineAIndex = {}, baselineBIndex = {}, deltaReport = [];
+
+        function showDeltaEngineView() {
+            document.getElementById('welcomeScreen').classList.add('hidden');
+            document.getElementById('homeDashboard').classList.add('hidden');
+            document.getElementById('stigContent').classList.add('hidden');
+            document.getElementById('globalResultsPane').classList.add('hidden');
+            document.getElementById('deltaEngineContainer').classList.remove('hidden');
+            document.getElementById('activeFileName').textContent = "Quarterly Delta Engine";
+            document.getElementById('homeBtn').className = "rail-btn";
+            document.getElementById('deltaEngineBtn').className = "rail-btn active-purple";
+        }
+
+        function loadBaselineFolder(event, type) {
+            const files = Array.from(event.target.files).filter(f => !f.name.startsWith('.') && /\.(md|markdown|txt)$/i.test(f.name));
+            if (!files.length) return;
+            let targetData = {}, targetIndex = {}, loadedCount = 0;
+            files.forEach(file => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    try {
+                        const content = e.target.result;
+                        targetData[file.name] = content;
+                        const processedMD = stripFrontMatter(content);
+                        const tempDiv = document.createElement('div');
+                        tempDiv.innerHTML = parseMarkdownOffline(processedMD);
+                        const h2Elements = Array.from(tempDiv.querySelectorAll('h2'));
+                        h2Elements.forEach(h2 => {
+                            try {
+                                let severity = "UNKNOWN", groupText = h2.textContent.trim(), ruleTitle = "", bodyText = "", ruleId = "", stigId = "", checkContent = "", fixText = "";
+                                const cleanGroup = groupText.replace(/^Group:\s*/i, '').trim();
+                                const groupParts = safeSplit(cleanGroup, /\s+[–—-]\s+/);
+                                const vId = groupParts[0] || cleanGroup, srgId = groupParts[1] || "";
+                                const ruleSibling = h2.nextElementSibling;
+                                if (ruleSibling && ruleSibling.tagName === 'H3') ruleTitle = ruleSibling.textContent.trim();
+                                let sibling = h2.nextElementSibling, capturingCheck = false, capturingFix = false;
+                                while (sibling && sibling.tagName !== 'H2' && sibling.tagName !== 'H1') {
+                                    let cleanNodeText = sibling.textContent;
+                                    if (sibling.querySelector && sibling.querySelector('.copy-code-btn')) {
+                                        const clone = sibling.cloneNode(true);
+                                        const btn = clone.querySelector('.copy-code-btn');
+                                        if (btn) btn.remove();
+                                        cleanNodeText = clone.textContent;
+                                    }
+                                    bodyText += " " + cleanNodeText;
+                                    const text = cleanNodeText.trim();
+                                    if (/^SEVERITY$/i.test(text) && sibling.nextElementSibling) {
+                                        const n = sibling.nextElementSibling.textContent.trim().toUpperCase();
+                                        if (n.includes('CAT III') || n === 'LOW') severity = "CAT III";
+                                        else if (n.includes('CAT II') || n === 'MEDIUM') severity = "CAT II";
+                                        else if (n.includes('CAT I') || n === 'HIGH') severity = "CAT I";
+                                    }
+                                    if (/^VULNERABILITY DISCUSSION$/i.test(text)) { capturingCheck = false; capturingFix = false; }
+                                    else if (/^CHECK CONTENT|^CHECK$/i.test(text)) { capturingCheck = true; capturingFix = false; }
+                                    else if (/^FIX TEXT|^FIX$/i.test(text)) { capturingFix = true; capturingCheck = false; }
+                                    else if (sibling.tagName === 'H3' || sibling.tagName === 'H4') { capturingCheck = false; capturingFix = false; }
+                                    if (capturingCheck && !/^CHECK/i.test(text) && text.length > 5) checkContent += " " + text;
+                                    else if (capturingFix && !/^FIX/i.test(text) && text.length > 5) fixText += " " + text;
+                                    sibling = sibling.nextElementSibling;
+                                }
+                                const cleanUpper = bodyText.toUpperCase();
+                                if (cleanUpper.includes('CAT III')) severity = "CAT III";
+                                else if (cleanUpper.includes('CAT II')) severity = "CAT II";
+                                else if (cleanUpper.includes('CAT I')) severity = "CAT I";
+                                const rm = bodyText.match(/(SV-\d+r\d+_rule)/i);
+                                if (rm) ruleId = rm[1];
+                                const sm = bodyText.match(/([A-Z0-9]+-[A-Z0-9]+-\d+)/i);
+                                if (sm) stigId = sm[1];
+                                targetIndex[vId] = {
+                                    filename: file.name, vId, srgId, ruleTitle: ruleTitle || "No Rule Title specified",
+                                    severity, ruleId: ruleId || "", stigId: stigId || "", checkContent: checkContent.trim(),
+                                    fixText: fixText.trim(), fullText: (groupText + " " + ruleTitle + " " + bodyText).toLowerCase()
+                                };
+                            } catch (errRule) { console.error("Error parsing rule in baseline file:", errRule); }
+                        });
+                    } catch (err) { console.error("Error loading baseline file:", err); }
+                    finally {
+                        loadedCount++;
+                        if (loadedCount === files.length) {
+                            if (type === 'A') {
+                                baselineAData = targetData; baselineAIndex = targetIndex;
+                                document.getElementById('statusBaselineA').textContent = `${files.length} files parsed (${Object.keys(targetIndex).length} rules)`;
+                            } else {
+                                baselineBData = targetData; baselineBIndex = targetIndex;
+                                document.getElementById('statusBaselineB').textContent = `${files.length} files parsed (${Object.keys(targetIndex).length} rules)`;
+                            }
+                        }
+                    }
+                };
+                reader.onerror = function() { loadedCount++; };
+                reader.readAsText(file);
+            });
+        }
+
+        function stripMarkdownFormatting(text) {
+            if (!text) return "";
+            return text.replace(/\*\*|__/g, "").replace(/\*|_/g, "").replace(/`/g, "").replace(/~~/g, "").replace(/\s+/g, " ").trim();
+        }
+
+        function reconcileBaselines() {
+            if (Object.keys(baselineAIndex).length === 0 || Object.keys(baselineBIndex).length === 0) {
+                alert("Please select and load both Baseline A and Baseline B folders before comparing.");
+                return;
+            }
+            if (deltaWorker) {
+                const listEl = document.getElementById('deltaResultsList');
+                if (listEl) listEl.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">Reconciling baselines and computing word diffs in background thread...</div>`;
+                deltaWorker.postMessage({ action: 'reconcile', data: { baselineAIndex, baselineBIndex } });
+                return;
+            }
+            deltaReport = [];
+            let addedCount = 0, removedCount = 0, shiftedCount = 0, modifiedCount = 0;
+            for (const vId in baselineBIndex) {
+                const bRule = baselineBIndex[vId];
+                if (!baselineAIndex[vId]) {
+                    addedCount++; deltaReport.push({ vId, status: "Added", rule: bRule, detail: "Rule added in Baseline B" });
+                } else {
+                    const aRule = baselineAIndex[vId];
+                    if (aRule.severity !== bRule.severity) {
+                        shiftedCount++; deltaReport.push({ vId, status: "Severity Shift", rule: bRule, detail: `Severity shifted from ${aRule.severity} to ${bRule.severity}` });
+                    } else {
+                        const aTitleStripped = stripMarkdownFormatting(aRule.ruleTitle), bTitleStripped = stripMarkdownFormatting(bRule.ruleTitle);
+                        const aCheckStripped = stripMarkdownFormatting(aRule.checkContent), bCheckStripped = stripMarkdownFormatting(bRule.checkContent);
+                        const aFixStripped = stripMarkdownFormatting(aRule.fixText), bFixStripped = stripMarkdownFormatting(bRule.fixText);
+                        if (aTitleStripped !== bTitleStripped || aCheckStripped !== bCheckStripped || aFixStripped !== bFixStripped) {
+                            modifiedCount++;
+                            let changes = [];
+                            if (aTitleStripped !== bTitleStripped) changes.push("Title");
+                            if (aCheckStripped !== bCheckStripped) changes.push("Check Content");
+                            if (aFixStripped !== bFixStripped) changes.push("Fix Text");
+                            deltaReport.push({ vId, status: "Content Modified", rule: bRule, oldRule: aRule, detail: `Modified: ${changes.join(", ")}` });
+                        }
+                    }
+                }
+            }
+            for (const vId in baselineAIndex) {
+                if (!baselineBIndex[vId]) {
+                    removedCount++; deltaReport.push({ vId, status: "Removed", rule: baselineAIndex[vId], detail: "Rule removed in Baseline B" });
+                }
+            }
+            document.getElementById('deltaAddedCount').textContent = addedCount;
+            document.getElementById('deltaRemovedCount').textContent = removedCount;
+            document.getElementById('deltaShiftedCount').textContent = shiftedCount;
+            document.getElementById('deltaModifiedCount').textContent = modifiedCount;
+            renderDeltaList();
+        }
+
+        let currentDeltaFilter = null;
+
+        function filterDelta(status) {
+            currentDeltaFilter = status;
+            document.getElementById('cardDeltaAdded').classList.toggle('active-filter', status === 'Added');
+            document.getElementById('cardDeltaRemoved').classList.toggle('active-filter', status === 'Removed');
+            document.getElementById('cardDeltaShifted').classList.toggle('active-filter', status === 'Severity Shift');
+            document.getElementById('cardDeltaModified').classList.toggle('active-filter', status === 'Content Modified');
+            const clearBtn = document.getElementById('clearDeltaFilterBtn');
+            if (clearBtn) clearBtn.classList.toggle('hidden', !status);
+            renderDeltaList();
+        }
+
+        function clearDeltaFilter() { filterDelta(null); }
+
+        function createDeltaRowElement(item, query) {
+            const row = document.createElement('div');
+            row.className = "delta-card";
+            let bColor = "var(--accent-blue)";
+            if (item.status === 'Added') bColor = "var(--accent-emerald)";
+            else if (item.status === 'Removed') bColor = "#ef4444";
+            else if (item.status === 'Severity Shift') bColor = "var(--accent-purple)";
+            row.style.borderLeft = `4px solid ${bColor}`;
+
+            let diffHtml = "";
+            if (item.status === "Content Modified" && item.oldRule) {
+                const titleDiff = (item.precomputedDiffs && item.precomputedDiffs.title) || renderWordDiff(stripMarkdownFormatting(item.oldRule.ruleTitle), stripMarkdownFormatting(item.rule.ruleTitle));
+                const checkDiff = (item.precomputedDiffs && item.precomputedDiffs.check) || renderWordDiff(stripMarkdownFormatting(item.oldRule.checkContent), stripMarkdownFormatting(item.rule.checkContent));
+                const fixDiff = (item.precomputedDiffs && item.precomputedDiffs.fix) || renderWordDiff(stripMarkdownFormatting(item.oldRule.fixText), stripMarkdownFormatting(item.rule.fixText));
+                diffHtml = `
+                    <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px; font-size:12px; line-height:1.6; background:var(--bg-subtle); padding:12px; border-radius:8px; border:1px solid var(--border-color);">
+                        ${stripMarkdownFormatting(item.oldRule.ruleTitle) !== stripMarkdownFormatting(item.rule.ruleTitle) ? `
+                        <div>
+                            <strong style="color:var(--accent-blue); font-size:11px; text-transform:uppercase;">Title Word Diff:</strong>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:4px; line-height:1.6;">
+                                <div style="border-right: 1px solid var(--border-color); padding-right:10px;">${titleDiff.oldHtml}</div>
+                                <div>${titleDiff.newHtml}</div>
+                            </div>
+                        </div>` : ''}
+                        ${stripMarkdownFormatting(item.oldRule.checkContent) !== stripMarkdownFormatting(item.rule.checkContent) ? `
+                        <div>
+                            <strong style="color:var(--accent-blue); font-size:11px; text-transform:uppercase;">Check Content Word Diff:</strong>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:4px; line-height:1.6;">
+                                <div style="border-right: 1px solid var(--border-color); padding-right:8px; max-height:140px; overflow-y:auto;">${checkDiff.oldHtml}</div>
+                                <div style="max-height:140px; overflow-y:auto;">${checkDiff.newHtml}</div>
+                            </div>
+                        </div>` : ''}
+                        ${stripMarkdownFormatting(item.oldRule.fixText) !== stripMarkdownFormatting(item.rule.fixText) ? `
+                        <div>
+                            <strong style="color:var(--accent-blue); font-size:11px; text-transform:uppercase;">Fix Text Word Diff:</strong>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:4px; line-height:1.6;">
+                                <div style="border-right: 1px solid var(--border-color); padding-right:8px; max-height:140px; overflow-y:auto;">${fixDiff.oldHtml}</div>
+                                <div style="max-height:140px; overflow-y:auto;">${fixDiff.newHtml}</div>
+                            </div>
+                        </div>` : ''}
+                    </div>
+                `;
+            }
+
+            const highlightedV = highlightMatches(item.vId, query);
+            const highlightedTitle = highlightMatches(item.rule.ruleTitle, query);
+            const highlightedDetail = highlightMatches(item.detail, query);
+            row.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                    <div>
+                        <span class="group-pill" style="background-color:${bColor}1a; color:${bColor}; border-color:${bColor}35;">${item.status}</span>
+                        <span style="font-size:12.5px; font-weight:700; color:var(--text-primary); margin-left:8px;">${highlightedV}</span>
+                    </div>
+                    <span class="file-pill">${escapeHtml(item.rule.filename)}</span>
+                </div>
+                <div style="font-size:13px; font-weight:600; color:var(--text-primary);">${highlightedTitle}</div>
+                <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">${highlightedDetail}</div>
+                ${diffHtml}
+            `;
+            return row;
+        }
+
+        function renderDeltaList() {
+            const listEl = document.getElementById('deltaResultsList');
+            if (!listEl) return;
+            if (deltaListObserver) { deltaListObserver.disconnect(); deltaListObserver = null; }
+            listEl.innerHTML = "";
+            if (deltaReport.length === 0) {
+                listEl.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12px;">Upload Baseline folders above and click 'Compare Baselines' to show diff results.</div>`;
+                return;
+            }
+            const query = (document.getElementById('contentSearch').value || "").toLowerCase().trim();
+            const filteredReport = deltaReport.filter(item => {
+                if (currentDeltaFilter && item.status !== currentDeltaFilter) return false;
+                if (query !== "") {
+                    const rule = item.rule || {};
+                    const ruleId = (rule.ruleId || "").toLowerCase(), srgId = (rule.srgId || "").toLowerCase(), stigId = (rule.stigId || "").toLowerCase();
+                    const filename = (rule.filename || "").toLowerCase(), ruleTitle = (rule.ruleTitle || "").toLowerCase(), vId = (item.vId || "").toLowerCase();
+                    const checkContent = (rule.checkContent || "").toLowerCase(), fixText = (rule.fixText || "").toLowerCase(), detail = (item.detail || "").toLowerCase();
+                    if (searchField === 'srgId') return srgId.includes(query);
+                    if (searchField === 'ruleId') return ruleId.includes(query);
+                    if (searchField === 'stigId') return stigId.includes(query);
+                    return vId.includes(query) || ruleTitle.includes(query) || filename.includes(query) || checkContent.includes(query) || fixText.includes(query) || detail.includes(query);
+                }
+                return true;
+            });
+
+            if (filteredReport.length === 0) {
+                listEl.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted); font-size:12.5px;">No matching differences found.</div>`;
+                return;
+            }
+
+            let renderedIndex = 0;
+            const sentinel = document.createElement('div');
+            sentinel.className = 'window-sentinel';
+            function appendNextDeltaWindow() {
+                const fragment = document.createDocumentFragment();
+                const limit = Math.min(renderedIndex + WINDOW_BATCH_SIZE, filteredReport.length);
+                for (let i = renderedIndex; i < limit; i++) fragment.appendChild(createDeltaRowElement(filteredReport[i], query));
+                renderedIndex = limit;
+                if (sentinel.parentNode === listEl) listEl.insertBefore(fragment, sentinel);
+                else listEl.appendChild(fragment);
+                if (renderedIndex >= filteredReport.length) {
+                    if (deltaListObserver) deltaListObserver.disconnect();
+                    sentinel.remove();
+                } else {
+                    sentinel.textContent = `Showing ${renderedIndex} of ${filteredReport.length} differences — scroll for more...`;
+                }
+            }
+            listEl.appendChild(sentinel);
+            appendNextDeltaWindow();
+            if (renderedIndex < filteredReport.length && 'IntersectionObserver' in window) {
+                deltaListObserver = new IntersectionObserver((entries) => {
+                    if (entries.some(e => e.isIntersecting)) appendNextDeltaWindow();
+                }, { root: document.getElementById('viewerContainer'), rootMargin: '320px' });
+                deltaListObserver.observe(sentinel);
+            }
+        }
+
+        function exportDeltaToCsv() {
+            if (deltaReport.length === 0) { alert("No delta data to export. Run baseline comparison first."); return; }
+            const headers = ["Group ID", "Status", "Source File", "SRG ID", "Rule Title", "Severity", "Change Detail"];
+            const csvRows = [headers.join(",")];
+            deltaReport.forEach(d => {
+                const clean = (val) => `"${(val || "").replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+                csvRows.push([clean(d.vId), clean(d.status), clean(d.rule.filename), clean(d.rule.srgId), clean(d.rule.ruleTitle), clean(d.rule.severity), clean(d.detail)].join(","));
+            });
+            const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = `STIG_Quarterly_Delta_Report_${new Date().toISOString().slice(0,10)}.csv`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+        }
+
+        function finalizeFolderLoading() {
+            const sortedNames = Object.keys(filesData).sort();
+            document.getElementById('fileCount').textContent = `${sortedNames.length}`;
+            if (!isSidebarOpen) toggleSidebar();
+            renderFileList();
+            showHomeDashboard();
+        }
+
+        function showHomeDashboard() {
+            selectedFiles.clear();
+            document.getElementById('activeFileName').textContent = "Workspace Home";
+            document.getElementById('homeBtn').className = "rail-btn active-emerald";
+            document.getElementById('deltaEngineBtn').className = "rail-btn";
+            renderFileList();
+
+            document.getElementById('welcomeScreen').classList.add('hidden');
+            document.getElementById('stigContent').classList.add('hidden');
+            document.getElementById('globalResultsPane').classList.add('hidden');
+            document.getElementById('deltaEngineContainer').classList.add('hidden');
+            document.getElementById('homeDashboard').classList.remove('hidden');
+
+            document.getElementById('contentSearch').value = "";
+            currentSeverityFilter = "ALL";
+            document.getElementById('btn-all').classList.add('active');
+            document.getElementById('btn-cat-i').classList.remove('active');
+            document.getElementById('btn-cat-ii').classList.remove('active');
+            document.getElementById('btn-cat-iii').classList.remove('active');
+            document.getElementById('btn-all').textContent = 'All';
+            document.getElementById('btn-cat-i').textContent = 'CAT I';
+            document.getElementById('btn-cat-ii').textContent = 'CAT II';
+            document.getElementById('btn-cat-iii').textContent = 'CAT III';
+
+            searchScope = "global";
+            document.getElementById('scopeGlobalBtn').classList.add('active');
+            document.getElementById('scopeFileBtn').classList.remove('active');
+            document.getElementById('contentSearch').placeholder = "Search across all STIG rules...";
+
+            const filenames = Object.keys(filesData).sort();
+            document.getElementById('statTotalStigs').textContent = filenames.length;
+            const counts = { 'CAT I': 0, 'CAT II': 0, 'CAT III': 0 };
+            globalIndex.forEach(item => { if (counts[item.severity] !== undefined) counts[item.severity]++; });
+            document.getElementById('statCatI').textContent = counts['CAT I'];
+            document.getElementById('statCatII').textContent = counts['CAT II'];
+            document.getElementById('statCatIII').textContent = counts['CAT III'];
+            updateReadmeContainers();
+            document.getElementById('viewerContainer').scrollTop = 0;
+        }
+
+        function updateReadmeContainers() {
+            const readmeCard = document.getElementById('dashboardReadmeCard');
+            const readmeScroll = document.getElementById('dashboardReadmeScroll');
+            if (readmeContent && readmeContent.trim() !== "") {
+                readmeScroll.innerHTML = parseMarkdownOffline(stripFrontMatter(readmeContent));
+                readmeCard.classList.remove('hidden');
+            } else {
+                readmeScroll.innerHTML = "";
+                readmeCard.classList.add('hidden');
+            }
+        }
+
+        function getFilteredSidebarFilenames() {
+            const q = (document.getElementById('fileSearch').value || "").toLowerCase().trim();
+            return Object.keys(filesData).sort().filter(name => name.toLowerCase().includes(q));
+        }
+
+        function renderFileList(filenames = getFilteredSidebarFilenames()) {
+            const fileListEl = document.getElementById('fileList');
+            fileListEl.innerHTML = "";
+            if (filenames.length === 0) {
+                fileListEl.innerHTML = `<div style="text-align:center;padding:24px;color:#64748b;font-size:12px;">No matching files.</div>`;
+                return;
+            }
+            const fragment = document.createDocumentFragment();
+            filenames.forEach(filename => {
+                const isSelected = selectedFiles.has(filename);
+                const item = document.createElement('div');
+                item.className = 'file-item' + (isSelected ? ' selected' : '');
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox'; checkbox.checked = isSelected;
+                checkbox.onclick = (e) => { e.stopPropagation(); toggleFileSelection(filename); };
+                const label = document.createElement('div');
+                label.style.flex = "1"; label.style.minWidth = "0";
+                label.onclick = () => selectSingleFile(filename);
+                label.innerHTML = `<div class="truncate" title="${filename}">${filename}</div>`;
+                item.appendChild(checkbox); item.appendChild(label);
+                fragment.appendChild(item);
+            });
+            fileListEl.appendChild(fragment);
+        }
+
+        function filterFiles() { renderFileList(getFilteredSidebarFilenames()); }
+
+        function toggleFileSelection(filename) {
+            if (selectedFiles.has(filename)) selectedFiles.delete(filename);
+            else selectedFiles.add(filename);
+            if (selectedFiles.size === 0) showHomeDashboard();
+            else renderSelectedFiles();
+        }
+
+        function selectSingleFile(filename) {
+            selectedFiles.clear(); selectedFiles.add(filename); renderSelectedFiles();
+        }
+
+        function selectAllFiles() {
+            const visible = getFilteredSidebarFilenames();
+            if (!visible.length) return;
+            visible.forEach(f => selectedFiles.add(f));
+            renderSelectedFiles();
+        }
+
+        // Defaults multi-STIG selections/presets to collapsed on load
+        function renderSelectedFiles() {
+            quickToggleState = 0;
+            const selectedArray = Array.from(selectedFiles).sort();
+            document.getElementById('activeFileName').textContent =
+                selectedArray.length === 1 ? selectedArray[0] : `${selectedArray.length} STIGs Selected (Combined View)`;
+            document.getElementById('homeBtn').className = "rail-btn";
+            document.getElementById('deltaEngineBtn').className = "rail-btn";
+            renderFileList();
+
+            document.getElementById('welcomeScreen').classList.add('hidden');
+            document.getElementById('homeDashboard').classList.add('hidden');
+            document.getElementById('deltaEngineContainer').classList.add('hidden');
+
+            const contentArea = document.getElementById('stigContent');
+            contentArea.classList.remove('hidden');
+            contentArea.innerHTML = "";
+
+            searchScope = "file";
+            document.getElementById('scopeFileBtn').classList.add('active');
+            document.getElementById('scopeGlobalBtn').classList.remove('active');
+            document.getElementById('contentSearch').placeholder = "Search rules in selected STIG...";
+
+            const totalCounts = { 'ALL': 0, 'CAT I': 0, 'CAT II': 0, 'CAT III': 0 };
+            const isMultiStig = selectedArray.length > 1;
+            const mainFragment = document.createDocumentFragment();
+
+            selectedArray.forEach(filename => {
+                const rawMD = filesData[filename] || "";
+                const displayMD = stripFrontMatter(rawMD);
+
+                const sec = document.createElement('section');
+                sec.className = 'stig-file-section';
+
+                const parsed = document.createElement('div');
+                parsed.innerHTML = parseMarkdownOffline(displayMD);
+                const c = postProcessStigSection(parsed, filename, isMultiStig);
+
+                totalCounts['ALL'] += c['ALL'];
+                totalCounts['CAT I'] += c['CAT I'];
+                totalCounts['CAT II'] += c['CAT II'];
+                totalCounts['CAT III'] += c['CAT III'];
+
+                const accordionHeader = document.createElement('div');
+                accordionHeader.className = 'stig-accordion-header';
+                accordionHeader.innerHTML = `
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <span class="stig-accordion-chevron">${isMultiStig ? '▶' : '▼'}</span>
+                        <span class="truncate" style="font-weight:700;">${escapeHtml(filename)}</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                        <span class="group-pill stig-rule-count-pill" data-total-rules="${c['ALL']}" style="font-size:10px; padding:2px 6px;">${c['ALL']} Rules</span>
+                        <button class="link-btn remove-stig-btn" style="color:#ef4444; font-size:11.5px; font-weight:700;">Remove ✕</button>
+                    </div>
+                `;
+
+                const accordionContent = document.createElement('div');
+                accordionContent.className = 'stig-accordion-content' + (isMultiStig ? ' hidden' : '');
+                accordionContent.appendChild(parsed);
+
+                sec.appendChild(accordionHeader);
+                sec.appendChild(accordionContent);
+
+                if (isMultiStig) {
+                    const chev = accordionHeader.querySelector('.stig-accordion-chevron');
+                    if (chev) chev.style.transform = 'rotate(-90deg)';
+                }
+
+                accordionHeader.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('remove-stig-btn')) {
+                        e.stopPropagation();
+                        toggleFileSelection(filename);
+                        return;
+                    }
+                    const isCollapsed = accordionContent.classList.contains('hidden');
+                    const chev = accordionHeader.querySelector('.stig-accordion-chevron');
+                    if (isCollapsed) {
+                        accordionContent.classList.remove('hidden');
+                        chev.textContent = '▼';
+                        chev.style.transform = 'rotate(0deg)';
+                    } else {
+                        accordionContent.classList.add('hidden');
+                        chev.textContent = '▶';
+                        chev.style.transform = 'rotate(-90deg)';
+                    }
+                });
+
+                mainFragment.appendChild(sec);
+            });
+
+            contentArea.appendChild(mainFragment);
+            document.getElementById('btn-all').textContent = `All (${totalCounts['ALL']})`;
+            document.getElementById('btn-cat-i').textContent = `CAT I (${totalCounts['CAT I']})`;
+            document.getElementById('btn-cat-ii').textContent = `CAT II (${totalCounts['CAT II']})`;
+            document.getElementById('btn-cat-iii').textContent = `CAT III (${totalCounts['CAT III']})`;
+
+            handleSearch();
+            document.getElementById('viewerContainer').scrollTop = 0;
+        }
+
+        function highlightMatches(text, query) {
+            if (!query || !text) return escapeHtml(text);
+            const safeQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(`(${safeQuery})`, 'gi');
+            return escapeHtml(text).replace(regex, '<mark class="stig-highlight">$1</mark>');
+        }
+
+        function postProcessStigSection(containerEl, filename, showBadge) {
+            const h2Elements = Array.from(containerEl.querySelectorAll('h2'));
+            const counts = { 'ALL': 0, 'CAT I': 0, 'CAT II': 0, 'CAT III': 0 };
+
+            h2Elements.forEach(h2 => {
+                const wrapper = document.createElement('div');
+                let groupText = h2.textContent.trim();
+                let ruleTitle = "No Rule Title specified";
+                let severity = "UNKNOWN", ruleId = "", stigId = "";
+
+                const cleanGroup = groupText.replace(/^Group:\s*/i, '').trim();
+                const groupParts = safeSplit(cleanGroup, /\s+[–—-]\s+/);
+                const vId = groupParts[0] || cleanGroup, srgId = groupParts[1] || "";
+
+                const ruleSibling = h2.nextElementSibling;
+                if (ruleSibling && ruleSibling.tagName === 'H3') ruleTitle = ruleSibling.textContent.trim();
+
+                let sibling = h2.nextElementSibling;
+                const siblingsList = [];
+                let nextIsSeverity = false, nextIsRuleId = false, nextIsStigId = false;
+                let fullCardText = (groupText + " " + ruleTitle).toLowerCase();
+
+                while (sibling && sibling.tagName !== 'H2' && sibling.tagName !== 'H1') {
+                    siblingsList.push(sibling);
+                    const text = sibling.textContent.trim();
+                    fullCardText += " " + text.toLowerCase();
+                    const upperText = text.toUpperCase();
+
+                    if (nextIsRuleId) { ruleId = text; nextIsRuleId = false; }
+                    if (/^RULE ID$/i.test(text)) nextIsRuleId = true;
+                    if (nextIsStigId) { stigId = text; nextIsStigId = false; }
+                    if (/^STIG-ID$/i.test(text)) nextIsStigId = true;
+
+                    if (nextIsSeverity) {
+                        if (upperText.includes('CAT III') || upperText === 'LOW') severity = "CAT III";
+                        else if (upperText.includes('CAT II') || upperText === 'MEDIUM') severity = "CAT II";
+                        else if (upperText.includes('CAT I') || upperText === 'HIGH') severity = "CAT I";
+                        nextIsSeverity = false;
+                    }
+                    if (/^SEVERITY$/i.test(text)) nextIsSeverity = true;
+                    else if (upperText.includes('SEVERITY:')) {
+                        if (upperText.includes('CAT III') || upperText.includes('LOW')) severity = "CAT III";
+                        else if (upperText.includes('CAT II') || upperText.includes('MEDIUM')) severity = "CAT II";
+                        else if (upperText.includes('CAT I') || upperText.includes('HIGH')) severity = "CAT I";
+                    }
+                    sibling = sibling.nextElementSibling;
+                }
+
+                if (severity === "UNKNOWN") {
+                    for (const sib of siblingsList) {
+                        const u = sib.textContent.toUpperCase();
+                        if (u.includes('CAT III')) { severity = "CAT III"; break; }
+                        if (u.includes('CAT II')) { severity = "CAT II"; break; }
+                        if (u.includes('CAT I')) { severity = "CAT I"; break; }
+                    }
+                }
+
+                counts['ALL']++;
+                if (counts[severity] !== undefined) counts[severity]++;
+
+                const badgeClass = severity === 'CAT I' ? 'badge-cat-i' : (severity === 'CAT II' ? 'badge-cat-ii' : 'badge-cat-iii');
+                const headerBar = document.createElement('div');
+                headerBar.className = 'card-header';
+                const left = document.createElement('div');
+                left.className = 'card-header-left';
+                const chevron = document.createElement('span');
+                chevron.className = 'card-chevron';
+                chevron.textContent = '▶';
+
+                const titleBlock = document.createElement('div');
+                titleBlock.style.flex = "1"; titleBlock.style.minWidth = "0";
+                const pillWrap = document.createElement('div');
+                pillWrap.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;";
+
+                const vPill = document.createElement('span');
+                vPill.className = 'group-pill'; vPill.textContent = vId; vPill.setAttribute('data-base-text', vId);
+                pillWrap.appendChild(vPill);
+
+                if (srgId) {
+                    const sPill = document.createElement('span');
+                    sPill.className = 'srg-pill'; sPill.textContent = srgId; sPill.setAttribute('data-base-text', srgId);
+                    pillWrap.appendChild(sPill);
+                }
+                if (showBadge) {
+                    const fPill = document.createElement('span');
+                    fPill.className = 'file-pill'; fPill.textContent = filename;
+                    pillWrap.appendChild(fPill);
+                }
+
+                const rTitle = document.createElement('div');
+                rTitle.className = 'card-rule-title'; rTitle.textContent = ruleTitle; rTitle.setAttribute('data-base-text', ruleTitle);
+                titleBlock.appendChild(pillWrap); titleBlock.appendChild(rTitle);
+                left.appendChild(chevron); left.appendChild(titleBlock);
+
+                const sBadge = document.createElement('span');
+                sBadge.className = `sev-badge ${badgeClass}`; sBadge.textContent = severity;
+                headerBar.appendChild(left); headerBar.appendChild(sBadge);
+
+                const body = document.createElement('div');
+                body.className = 'card-body hidden';
+                wrapper._rawBodyHtml = siblingsList.map(s => s.outerHTML).join('');
+                wrapper._hydrated = false;
+                wrapper._searchText = fullCardText;
+                siblingsList.forEach(s => s.remove());
+
+                headerBar.addEventListener('click', () => {
+                    const isCol = body.classList.contains('hidden');
+                    if (isCol) {
+                        hydrateCardBody(wrapper);
+                        body.classList.remove('hidden');
+                        chevron.textContent = '▼';
+                    } else {
+                        body.classList.add('hidden');
+                        chevron.textContent = '▶';
+                    }
+                });
+
+                wrapper.className = 'stig-group-card';
+                wrapper.id = `rule-${vId}`;
+                wrapper.setAttribute('data-severity', severity);
+                wrapper.setAttribute('data-v-id', vId.toLowerCase());
+                wrapper.setAttribute('data-srg-id', srgId.toLowerCase());
+                wrapper.setAttribute('data-rule-id', ruleId.toLowerCase());
+                wrapper.setAttribute('data-stig-id', stigId.toLowerCase());
+                wrapper.appendChild(headerBar);
+                wrapper.appendChild(body);
+                h2.parentNode.replaceChild(wrapper, h2);
+            });
+
+            return counts;
+        }
+
+        // 3-State Toggle: 0 = Collapse All -> 1 = Expand STIGs -> 2 = Expand Everything
+        function toggleAllCardsQuick() {
+            const accordions = Array.from(document.querySelectorAll('.stig-accordion-content'));
+            if (accordions.length > 1) {
+                quickToggleState = (quickToggleState + 1) % 3;
+                if (quickToggleState === 0) {
+                    accordions.forEach(content => {
+                        content.classList.add('hidden');
+                        const chev = content.previousElementSibling?.querySelector('.stig-accordion-chevron');
+                        if (chev) { chev.textContent = '▶'; chev.style.transform = 'rotate(-90deg)'; }
+                    });
+                    document.querySelectorAll('.card-body').forEach(b => b.classList.add('hidden'));
+                    document.querySelectorAll('.card-chevron').forEach(c => { c.textContent = '▶'; });
+                } else if (quickToggleState === 1) {
+                    accordions.forEach(content => {
+                        content.classList.remove('hidden');
+                        const chev = content.previousElementSibling?.querySelector('.stig-accordion-chevron');
+                        if (chev) { chev.textContent = '▼'; chev.style.transform = 'rotate(0deg)'; }
+                    });
+                    document.querySelectorAll('.card-body').forEach(b => b.classList.add('hidden'));
+                    document.querySelectorAll('.card-chevron').forEach(c => { c.textContent = '▶'; });
+                } else if (quickToggleState === 2) {
+                    hydrateAllVisibleCards();
+                    accordions.forEach(content => {
+                        content.classList.remove('hidden');
+                        const chev = content.previousElementSibling?.querySelector('.stig-accordion-chevron');
+                        if (chev) { chev.textContent = '▼'; chev.style.transform = 'rotate(0deg)'; }
+                    });
+                    document.querySelectorAll('.card-body').forEach(b => b.classList.remove('hidden'));
+                    document.querySelectorAll('.card-chevron').forEach(c => { c.textContent = '▼'; });
+                }
+                return;
+            }
+
+            const singleStigContent = accordions[0];
+            if (singleStigContent && singleStigContent.classList.contains('hidden')) {
+                singleStigContent.classList.remove('hidden');
+                const chev = singleStigContent.previousElementSibling?.querySelector('.stig-accordion-chevron');
+                if (chev) { chev.textContent = '▼'; chev.style.transform = 'rotate(0deg)'; }
+            }
+            const anyCollapsed = Array.from(document.querySelectorAll('.card-body')).some(b => b.classList.contains('hidden'));
+            if (anyCollapsed) {
+                hydrateAllVisibleCards();
+                document.querySelectorAll('.card-body').forEach(b => b.classList.remove('hidden'));
+                document.querySelectorAll('.card-chevron').forEach(c => { c.textContent = '▼'; });
+            } else {
+                document.querySelectorAll('.card-body').forEach(b => b.classList.add('hidden'));
+                document.querySelectorAll('.card-chevron').forEach(c => { c.textContent = '▶'; });
+            }
+        }
+
+        function indexSTIGRules(filename, markdown) {
+            const processedMD = stripFrontMatter(markdown);
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = parseMarkdownOffline(processedMD);
+            const h2Elements = Array.from(tempDiv.querySelectorAll('h2'));
+
+            h2Elements.forEach(h2 => {
+                try {
+                    let severity = "UNKNOWN", groupText = h2.textContent.trim(), ruleTitle = "", bodyText = "", ruleId = "", stigId = "", vulnDiscussion = "";
+                    const cleanGroup = groupText.replace(/^Group:\s*/i, '').trim();
+                    const groupParts = safeSplit(cleanGroup, /\s+[–—-]\s+/);
+                    const vId = groupParts[0] || cleanGroup, srgId = groupParts[1] || "";
+
+                    const ruleSibling = h2.nextElementSibling;
+                    if (ruleSibling && ruleSibling.tagName === 'H3') ruleTitle = ruleSibling.textContent.trim();
+
+                    let sibling = h2.nextElementSibling, capturingDiscussion = false;
+                    while (sibling && sibling.tagName !== 'H2' && sibling.tagName !== 'H1') {
+                        bodyText += " " + sibling.textContent;
+                        const text = sibling.textContent.trim();
+                        if (/^SEVERITY$/i.test(text) && sibling.nextElementSibling) {
+                            const n = sibling.nextElementSibling.textContent.trim().toUpperCase();
+                            if (n.includes('CAT III') || n === 'LOW') severity = "CAT III";
+                            else if (n.includes('CAT II') || n === 'MEDIUM') severity = "CAT II";
+                            else if (n.includes('CAT I') || n === 'HIGH') severity = "CAT I";
+                        }
+                        if (/^VULNERABILITY DISCUSSION$/i.test(text)) capturingDiscussion = true;
+                        else if (capturingDiscussion && /^CHECK CONTENT|^FIX TEXT/i.test(text)) capturingDiscussion = false;
+                        else if (capturingDiscussion && !vulnDiscussion && text.length > 15) vulnDiscussion = text;
+                        sibling = sibling.nextElementSibling;
+                    }
+
+                    if (severity === "UNKNOWN") {
+                        const cleanUpper = bodyText.toUpperCase();
+                        if (cleanUpper.includes('CAT III')) severity = "CAT III";
+                        else if (cleanUpper.includes('CAT II')) severity = "CAT II";
+                        else if (cleanUpper.includes('CAT I')) severity = "CAT I";
+                    }
+
+                    const rm = bodyText.match(/(SV-\d+r\d+_rule)/i);
+                    if (rm) ruleId = rm[1];
+                    const sm = bodyText.match(/([A-Z0-9]+-[A-Z0-9]+-\d+)/i);
+                    if (sm) stigId = sm[1];
+
+                    const fullTextStr = (groupText + " " + ruleTitle + " " + bodyText).toLowerCase();
+                    const ruleIndex = globalIndex.length;
+                    globalIndex.push({
+                        filename, groupId: cleanGroup, vId, srgId,
+                        ruleTitle: ruleTitle || "No Rule Title specified", severity,
+                        vulnDiscussion: vulnDiscussion || "No discussion specified",
+                        ruleId: ruleId.toLowerCase(), stigId: stigId.toLowerCase(), fullText: fullTextStr
+                    });
+                    buildInvertedIndex(ruleIndex, fullTextStr);
+                } catch (e) { console.error("Error indexing rule in " + filename + ":", e); }
+            });
+        }
+
+        function stripFrontMatter(md) {
+            if (md.startsWith('---')) {
+                const p = md.split('---');
+                if (p.length >= 3) return p.slice(2).join('---').trim();
+            }
+            return md;
+        }
+
+        function setSearchField(field) {
+            searchField = field;
+            document.getElementById('fieldFullBtn').classList.toggle('active', field === 'text');
+            document.getElementById('fieldRuleBtn').classList.toggle('active', field === 'ruleId');
+            document.getElementById('fieldStigBtn').classList.toggle('active', field === 'stigId');
+            document.getElementById('fieldSrgBtn').classList.toggle('active', field === 'srgId');
+            const searchInput = document.getElementById('contentSearch');
+            if (field === 'srgId') searchInput.placeholder = "Enter SRG ID (e.g. SRG-OS-000480)...";
+            else if (field === 'ruleId') searchInput.placeholder = "Enter Rule ID (e.g. SV-243466)...";
+            else if (field === 'stigId') searchInput.placeholder = "Enter STIG ID...";
+            else searchInput.placeholder = searchScope === 'global' ? "Search across all STIG rules..." : "Search rules in selected STIG...";
+            handleSearch();
+        }
+
+        function setSearchScope(scope) {
+            searchScope = scope;
+            document.getElementById('scopeFileBtn').classList.toggle('active', scope === 'file');
+            document.getElementById('scopeGlobalBtn').classList.toggle('active', scope === 'global');
+            const searchInput = document.getElementById('contentSearch');
+            searchInput.placeholder = scope === 'global' ? "Search across all STIG rules..." : "Search rules in selected STIG...";
+            if (scope === 'file') {
+                document.getElementById('globalResultsPane').classList.add('hidden');
+                document.getElementById('deltaEngineContainer').classList.add('hidden');
+                document.getElementById('deltaEngineBtn').className = 'rail-btn';
+                if (selectedFiles.size > 0) document.getElementById('stigContent').classList.remove('hidden');
+                else document.getElementById('homeDashboard').classList.remove('hidden');
+            }
+            handleSearch();
+        }
+
+        function handleSearch() {
+            const query = (document.getElementById('contentSearch').value || "").toLowerCase().trim();
+            const deltaContainer = document.getElementById('deltaEngineContainer');
+            if (deltaContainer && !deltaContainer.classList.contains('hidden')) {
+                renderDeltaList();
+                return;
+            }
+            if (query === "") {
+                document.getElementById('globalResultsPane').classList.add('hidden');
+                if (selectedFiles.size > 0) {
+                    document.getElementById('stigContent').classList.remove('hidden');
+                    applyCombinedFilters();
+                } else {
+                    document.getElementById('homeDashboard').classList.remove('hidden');
+                }
+                return;
+            }
+            if (searchScope === "file" && selectedFiles.size > 0) applyCombinedFilters();
+            else applyGlobalSearch();
+        }
+
+        function getActiveMatchingRules() {
+            const query = document.getElementById('contentSearch').value.toLowerCase().trim();
+            let candidateIndices = null;
+            if (query !== "" && searchField === 'text') {
+                const queryTokens = query.replace(/[^\w\s-]/g, ' ').split(/\s+/).filter(w => w.length >= 2);
+                if (queryTokens.length > 0) {
+                    queryTokens.forEach(token => {
+                        const exactSet = invertedIndexMap.get(token);
+                        if (exactSet) {
+                            if (candidateIndices === null) candidateIndices = new Set(exactSet);
+                            else {
+                                for (const idx of candidateIndices) {
+                                    if (!exactSet.has(idx)) candidateIndices.delete(idx);
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            const baseList = (candidateIndices !== null && candidateIndices.size > 0)
+                ? Array.from(candidateIndices).map(idx => globalIndex[idx])
+                : globalIndex;
+
+            return baseList.filter(rule => {
+                if (searchScope === "file" && selectedFiles.size > 0 && !selectedFiles.has(rule.filename)) return false;
+                const sMatch = (currentSeverityFilter === "ALL") || (rule.severity === currentSeverityFilter);
+                if (!sMatch) return false;
+                if (query === "") return true;
+                if (searchField === 'srgId') return rule.srgId.toLowerCase().includes(query);
+                if (searchField === 'ruleId') return rule.ruleId.includes(query);
+                if (searchField === 'stigId') return rule.stigId.includes(query);
+                return rule.fullText.includes(query);
+            });
+        }
+
+        function createGlobalMatchRow(m, query) {
+            const bClass = m.severity === 'CAT I' ? 'badge-cat-i' : (m.severity === 'CAT II' ? 'badge-cat-ii' : 'badge-cat-iii');
+            const row = document.createElement('div');
+            row.className = "stat-card interactive";
+            row.style.cursor = "pointer";
+            row.style.justifyContent = "space-between";
+            row.onclick = () => {
+                selectSingleFile(m.filename);
+                setTimeout(() => {
+                    const targetCard = document.getElementById(`rule-${m.vId}`);
+                    if (targetCard) {
+                        hydrateCardBody(targetCard);
+                        const b = targetCard.querySelector('.card-body');
+                        const ch = targetCard.querySelector('.card-chevron');
+                        if (b) b.classList.remove('hidden');
+                        if (ch) ch.textContent = '▼';
+                        targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                }, 120);
+            };
+            const highlightedV = highlightMatches(m.vId, query);
+            const highlightedSRG = m.srgId ? highlightMatches(m.srgId, query) : '';
+            const highlightedTitle = highlightMatches(m.ruleTitle, query);
+            const srgPill = m.srgId ? `<span class="srg-pill">${highlightedSRG}</span>` : '';
+            row.innerHTML = `
+                <div style="min-width:0;flex:1;">
+                    <div style="display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap;">
+                        <span class="group-pill">${highlightedV}</span>
+                        ${srgPill}
+                        <span class="file-pill">${escapeHtml(m.filename)}</span>
+                    </div>
+                    <div style="font-size:13px;font-weight:700;color:var(--text-primary);">${highlightedTitle}</div>
+                </div>
+                <span class="sev-badge ${bClass}">${m.severity}</span>
+            `;
+            return row;
+        }
+
+        function applyGlobalSearch() {
+            const query = document.getElementById('contentSearch').value.toLowerCase().trim();
+            const pane = document.getElementById('globalResultsPane');
+            const list = document.getElementById('globalResultsList');
+            const content = document.getElementById('stigContent');
+            const dashboard = document.getElementById('homeDashboard');
+            const welcome = document.getElementById('welcomeScreen');
+
+            if (globalListObserver) { globalListObserver.disconnect(); globalListObserver = null; }
+
+            if (query === "" && currentSeverityFilter === "ALL") {
+                pane.classList.add('hidden');
+                document.getElementById('deltaEngineContainer').classList.add('hidden');
+                document.getElementById('deltaEngineBtn').className = 'rail-btn';
+                if (selectedFiles.size > 0) { content.classList.remove('hidden'); dashboard.classList.add('hidden'); }
+                else if (Object.keys(filesData).length > 0) { content.classList.add('hidden'); dashboard.classList.remove('hidden'); }
+                return;
+            }
+
+            welcome.classList.add('hidden'); content.classList.add('hidden'); dashboard.classList.add('hidden');
+            document.getElementById('deltaEngineContainer').classList.add('hidden');
+            document.getElementById('deltaEngineBtn').className = 'rail-btn';
+            pane.classList.remove('hidden');
+
+            const matches = getActiveMatchingRules();
+            document.getElementById('globalResultsCount').textContent = `${matches.length} matches`;
+            list.innerHTML = "";
+
+            if (!matches.length) {
+                list.innerHTML = `<div style="text-align:center;padding:36px;color:var(--text-muted);font-size:13px;">No matching findings found across loaded STIGs.</div>`;
+                return;
+            }
+
+            let renderedIndex = 0;
+            const sentinel = document.createElement('div');
+            sentinel.className = 'window-sentinel';
+
+            function appendNextGlobalWindow() {
+                const fragment = document.createDocumentFragment();
+                const limit = Math.min(renderedIndex + WINDOW_BATCH_SIZE, matches.length);
+                for (let i = renderedIndex; i < limit; i++) fragment.appendChild(createGlobalMatchRow(matches[i], query));
+                renderedIndex = limit;
+                if (sentinel.parentNode === list) list.insertBefore(fragment, sentinel);
+                else list.appendChild(fragment);
+                if (renderedIndex >= matches.length) {
+                    if (globalListObserver) globalListObserver.disconnect();
+                    sentinel.remove();
+                } else {
+                    sentinel.textContent = `Showing ${renderedIndex} of ${matches.length} matches — scroll for more...`;
+                }
+            }
+
+            list.appendChild(sentinel);
+            appendNextGlobalWindow();
+
+            if (renderedIndex < matches.length && 'IntersectionObserver' in window) {
+                globalListObserver = new IntersectionObserver((entries) => {
+                    if (entries.some(e => e.isIntersecting)) appendNextGlobalWindow();
+                }, { root: document.getElementById('viewerContainer'), rootMargin: '320px' });
+                globalListObserver.observe(sentinel);
+            }
+        }
+
+        function exportFindingsToCsv() {
+            const findings = getActiveMatchingRules();
+            if (!findings.length) { alert("No active findings to export."); return; }
+            const headers = ["Filename", "Group ID", "SRG ID", "Rule Title", "Severity", "Rule ID", "STIG ID", "Vulnerability Discussion"];
+            const csvRows = [headers.join(",")];
+            findings.forEach(f => {
+                const clean = (val) => `"${(val || "").replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+                csvRows.push([clean(f.filename), clean(f.vId), clean(f.srgId), clean(f.ruleTitle), clean(f.severity), clean(f.ruleId), clean(f.stigId), clean(f.vulnDiscussion)].join(","));
+            });
+            const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = `STIG_ISSM_Export_${new Date().toISOString().slice(0,10)}.csv`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+        }
+
+        function copyTriageSummaryToClipboard() {
+            const findings = getActiveMatchingRules();
+            if (!findings.length) { alert("No active findings to copy."); return; }
+            let md = `# STIG ISSM Executive Findings Summary\n*Generated: ${new Date().toLocaleString()}* | **Total Findings:** ${findings.length}\n\n`;
+            md += `| Severity | Group ID | SRG ID | Rule Title | Source Benchmark |\n|---|---|---|---|---|\n`;
+            findings.slice(0, 100).forEach(f => {
+                md += `| **${f.severity}** | \`${f.vId}\` | \`${f.srgId || 'N/A'}\` | ${f.ruleTitle.replace(/\|/g, '-')} | ${f.filename} |\n`;
+            });
+            if (findings.length > 100) md += `\n*(Table truncated to first 100 of ${findings.length} findings)*\n`;
+            navigator.clipboard.writeText(md).then(() => {
+                const btn = document.getElementById('quickCopyTriageBtn');
+                const originalText = btn.querySelector('span').textContent;
+                btn.querySelector('span').textContent = "Copied!";
+                setTimeout(() => { btn.querySelector('span').textContent = originalText; }, 2000);
+            }).catch(() => alert("Clipboard write failed. Please check browser permissions."));
+        }
+
+        function filterSeverity(severity) {
+            currentSeverityFilter = severity;
+            document.getElementById('btn-all').classList.toggle('active', severity === 'ALL');
+            document.getElementById('btn-cat-i').classList.toggle('active', severity === 'CAT I');
+            document.getElementById('btn-cat-ii').classList.toggle('active', severity === 'CAT II');
+            document.getElementById('btn-cat-iii').classList.toggle('active', severity === 'CAT III');
+            if (searchScope === "file" && selectedFiles.size > 0) applyCombinedFilters();
+            else applyGlobalSearch();
+        }
+
+        function applyCombinedFilters() {
+            const q = document.getElementById('contentSearch').value.toLowerCase().trim();
+            const isFiltering = q !== "" || currentSeverityFilter !== "ALL";
+            const sections = Array.from(document.querySelectorAll('#stigContent .stig-file-section'));
+            const isMultiStig = sections.length > 1;
+            let totalVisibleMatches = 0;
+
+            sections.forEach(sec => {
+                const cards = sec.querySelectorAll('.stig-group-card');
+                let sectionVisibleCount = 0;
+
+                cards.forEach(card => {
+                    const s = card.getAttribute('data-severity');
+                    const srg = card.getAttribute('data-srg-id') || "";
+                    const rid = card.getAttribute('data-rule-id') || "";
+                    const sid = card.getAttribute('data-stig-id') || "";
+                    let match = true;
+                    if (q !== "") {
+                        if (searchField === 'srgId') match = srg.includes(q);
+                        else if (searchField === 'ruleId') match = rid.includes(q);
+                        else if (searchField === 'stigId') match = sid.includes(q);
+                        else match = (card._searchText || card.textContent.toLowerCase()).includes(q);
+                    }
+                    const sMatch = (currentSeverityFilter === "ALL") || (s === currentSeverityFilter);
+                    const isVisible = match && sMatch;
+                    card.style.display = isVisible ? 'block' : 'none';
+
+                    if (isVisible) {
+                        sectionVisibleCount++;
+                        const titleEl = card.querySelector('.card-rule-title');
+                        const vPillEl = card.querySelector('.group-pill');
+                        const srgPillEl = card.querySelector('.srg-pill');
+                        if (titleEl && titleEl.getAttribute('data-base-text')) titleEl.innerHTML = highlightMatches(titleEl.getAttribute('data-base-text'), q);
+                        if (vPillEl && vPillEl.getAttribute('data-base-text')) vPillEl.innerHTML = highlightMatches(vPillEl.getAttribute('data-base-text'), q);
+                        if (srgPillEl && srgPillEl.getAttribute('data-base-text')) srgPillEl.innerHTML = highlightMatches(srgPillEl.getAttribute('data-base-text'), q);
+                    }
+                });
+
+                totalVisibleMatches += sectionVisibleCount;
+
+                const countPill = sec.querySelector('.stig-rule-count-pill');
+                const accordionContent = sec.querySelector('.stig-accordion-content');
+                const chev = sec.querySelector('.stig-accordion-chevron');
+                const totalRules = countPill ? (countPill.getAttribute('data-total-rules') || cards.length) : cards.length;
+
+                if (isFiltering) {
+                    if (sectionVisibleCount === 0) {
+                        sec.style.display = 'none';
+                    } else {
+                        sec.style.display = '';
+                        if (countPill) countPill.textContent = `${sectionVisibleCount} / ${totalRules} Matches`;
+                        if (accordionContent) accordionContent.classList.remove('hidden');
+                        if (chev) { chev.textContent = '▼'; chev.style.transform = 'rotate(0deg)'; }
+                    }
+                } else {
+                    sec.style.display = '';
+                    if (countPill) countPill.textContent = `${totalRules} Rules`;
+                    if (accordionContent && chev) {
+                        const shouldCollapse = isMultiStig && quickToggleState === 0;
+                        if (shouldCollapse) {
+                            accordionContent.classList.add('hidden');
+                            chev.textContent = '▶';
+                            chev.style.transform = 'rotate(-90deg)';
+                        } else {
+                            accordionContent.classList.remove('hidden');
+                            chev.textContent = '▼';
+                            chev.style.transform = 'rotate(0deg)';
+                        }
+                    }
+                }
+            });
+
+            const contentArea = document.getElementById('stigContent');
+            let emptyMsg = document.getElementById('noFilterMatchesMsg');
+            if (isFiltering && sections.length > 0 && totalVisibleMatches === 0) {
+                if (!emptyMsg) {
+                    emptyMsg = document.createElement('div');
+                    emptyMsg.id = 'noFilterMatchesMsg';
+                    emptyMsg.style.cssText = 'text-align:center; padding:36px; color:var(--text-muted); font-size:13px;';
+                    emptyMsg.textContent = 'No matching rules found in the selected STIG(s).';
+                    contentArea.appendChild(emptyMsg);
+                }
+                emptyMsg.classList.remove('hidden');
+            } else if (emptyMsg) {
+                emptyMsg.classList.add('hidden');
+            }
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+
+        function formatInlineMarkdown(text) {
+            let out = escapeHtml(text);
+            out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+            out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+            out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+|\.\/[^\s)]+|#[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+            return out;
+        }
+
+        function parseMarkdownOffline(md) {
+            const lines = md.replace(/\r\n/g, '\n').split('\n');
+            let html = '', inCodeBlock = false, codeBuffer = [], inList = null, pBuffer = [];
+            function flushP() {
+                if (pBuffer.length > 0) { html += '<p>' + pBuffer.map(formatInlineMarkdown).join('<br>') + '</p>\n'; pBuffer = []; }
+            }
+            function flushL() {
+                if (inList === 'ul') html += '</ul>\n';
+                else if (inList === 'ol') html += '</ol>\n';
+                inList = null;
+            }
+            for (let i = 0; i < lines.length; i++) {
+                const raw = lines[i], trimmed = raw.trim();
+                if (trimmed.startsWith('```')) {
+                    flushP(); flushL();
+                    if (inCodeBlock) {
+                        html += `<div class="code-block-wrapper"><button type="button" class="copy-code-btn" onclick="copyCodeBlock(this)" title="Copy code to clipboard"><svg class="svg-icon" style="width:12px;height:12px;" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg><span>Copy</span></button><pre><code>${escapeHtml(codeBuffer.join('\n'))}</code></pre></div>\n`;
+                        codeBuffer = []; inCodeBlock = false;
+                    } else { inCodeBlock = true; }
+                    continue;
+                }
+                if (inCodeBlock) { codeBuffer.push(raw); continue; }
+                if (trimmed === '') { flushP(); flushL(); continue; }
+                if (/^(-{3,}|\*{3,})$/.test(trimmed)) { flushP(); flushL(); html += '<hr>\n'; continue; }
+                if (trimmed.startsWith('|') && trimmed.endsWith('|') && i + 1 < lines.length) {
+                    const nextTrimmed = lines[i + 1].trim();
+                    if (/^\|(\s*:?-+:?\s*\|)+$/.test(nextTrimmed)) {
+                        flushP(); flushL();
+                        const headerCells = trimmed.split('|').slice(1, -1).map(c => c.trim());
+                        let tableHtml = '<div class="markdown-table-wrapper"><table class="markdown-table"><thead><tr>';
+                        headerCells.forEach(cell => { tableHtml += `<th>${formatInlineMarkdown(cell)}</th>`; });
+                        tableHtml += '</tr></thead><tbody>';
+                        i += 2;
+                        while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
+                            const rowCells = lines[i].trim().split('|').slice(1, -1).map(c => c.trim());
+                            tableHtml += '<tr>';
+                            rowCells.forEach(cell => { tableHtml += `<td>${formatInlineMarkdown(cell)}</td>`; });
+                            tableHtml += '</tr>';
+                            i++;
+                        }
+                        i--;
+                        tableHtml += '</tbody></table></div>\n';
+                        html += tableHtml;
+                        continue;
+                    }
+                }
+                const hMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+                if (hMatch) { flushP(); flushL(); html += `<h${hMatch[1].length}>${formatInlineMarkdown(hMatch[2])}</h${hMatch[1].length}>\n`; continue; }
+                const olMatch = trimmed.match(/^(\d+)[\.\)]\s+(.*)$/);
+                if (olMatch) {
+                    flushP();
+                    if (inList !== 'ol') { flushL(); html += '<ol>\n'; inList = 'ol'; }
+                    html += `<li>${formatInlineMarkdown(olMatch[2])}</li>\n`;
+                    continue;
+                }
+                const ulMatch = trimmed.match(/^[-*+]\s+(.*)$/);
+                if (ulMatch) {
+                    flushP();
+                    if (inList !== 'ul') { flushL(); html += '<ul>\n'; inList = 'ul'; }
+                    html += `<li>${formatInlineMarkdown(ulMatch[1])}</li>\n`;
+                    continue;
+                }
+                pBuffer.push(trimmed);
+            }
+            flushP(); flushL();
+            return html;
+        }
+    </script>
+</body>
+</html>
