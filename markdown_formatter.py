@@ -183,6 +183,7 @@ _SQL_CONT_LOWER_RE = re.compile(
     r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
     r'group by|order by|having|union(?: all)?)\b')
 _SQL_SYMBOL_RE = re.compile(r"[=<>(')]|\b\w+\.\w+|\b(?:in|like|is|null)\b")
+_URL_BULLET_RE = re.compile(r'^\s*[-*]\s+(?:https?|ftp)://\S+\s*$')         # - https://www.niap-ccevs.org/Product/ : a link list is prose
 _SQL_COLDEF_RE = re.compile(r'(?i)^[A-Za-z_]\w*\s+[A-Za-z]\w*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?\s+(?:GENERATED|NOT\s+NULL|NULL|DEFAULT|PRIMARY|IDENTITY|CONSTRAINT|UNIQUE)\b')
 # `SysStartTime datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL`: a column definition inside an open statement
 _SQL_OPEN_END_RE = re.compile(r'(?i)(?:,|\(|\b(?:AS|AND|OR|ON|BY|FROM|JOIN|WHERE|SELECT|SET|NOT|IN|LIKE|CASE|WHEN|THEN|ELSE))\s*$')
@@ -495,6 +496,8 @@ _REG_CONT_RE = re.compile(
     r'^(?:\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|\s*\*?\s*(?i:Value\s+(?:Name|Type|Data))\s*:|'
     r'\s*\*?\s*Type\s*:|\s*\*?\s*Value\s*:|\s*Key\s*:|\[HKEY_|"[^"]+"\s*=|@\s*=|'
     r'\s*\*\s*Note\s*:|\s*0x[0-9A-Fa-f]+\b|\s*Windows Registry Editor Version)')
+# a hive name alone on a line, the value of a `Registry Hive:` label that is written on the line below it (Adobe); backticks tolerated
+_REG_HIVE_LINE_RE = re.compile(r'^`?(?:HKEY_[A-Z_]+|HKLM|HKCU|HKU|HKCR)`?\s*$')
 _IOS_DOC_RE = re.compile(r'(?i)\b(?:cisco|ios|nx-os|arista|brocade|aruba)\b')
 _MOBILE_DOC_RE = re.compile(r'(?i)\b(?:apple|ipados|macos)\b')
 _NETWORK_DOC_RE = re.compile(
@@ -1184,7 +1187,8 @@ class MarkdownFormatter:
         data_lang = self._cli if (self._network and self._cli == 'cisco-ios') else 'text'
         if not lang and self._strong_data and (line[:2] == '  ' or (
                 not self._looks_like_sentence(line) and not _PROSE_RE.match(line.strip())
-                and not _STEP_RE.match(line.strip()))):
+                and not _STEP_RE.match(line.strip())
+                and not (line.rstrip().endswith(':') and len(line.split()) >= 3))):     # `*On-Prem email server used at site:` is a lead-in itself
             lang, strong = data_lang, True      # first line of announced output
         elif not lang and ((self._expect_data and self._data_loose(line))
                            or self._echoes_prev(line)):
@@ -1490,7 +1494,7 @@ class MarkdownFormatter:
         return bool(_PAREN_SENT_RE.match(s)) and len(s.split()) >= 5 and s.endswith(('.)', '!)', '?)'))
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
-        if self._parenthetical_sentence(line):
+        if self._parenthetical_sentence(line) or _URL_BULLET_RE.match(line):
             return False
         if (self._expect_data and self._label_like(line) and idx + 2 < len(lines)
                 and self._label_like(lines[idx + 1]) and self._label_like(lines[idx + 2])):
@@ -1534,6 +1538,9 @@ class MarkdownFormatter:
             return False
         if _DEF_KNOWN_RE.match(label):          # "Type", "Value", ... beat the prose-starter list
             return True
+        value = line[m.end() - 1:].strip()
+        if value.endswith('.') and (_PROSE_RE.match(value) or (len(value.split()) >= 12 and self._stops(value) >= 3)):
+            return False            # `Unix: Remove read/write/execute permissions ….` / `Creating the Key File: To encrypt tables …`: an instruction or a paragraph
         if re.search(r'\s(?:is|are|was|were|must|should|will|can|may|has|have)\s', label):
             return False            # "National Security System is defined as: ..." is a sentence, not a label
         if _DEF_EXCLUDED_LABEL_RE.match(label):
@@ -1584,7 +1591,7 @@ class MarkdownFormatter:
         if prev and fence != 'registry' and _ROW2_RE.match(prev.strip()) and _ROW2_RE.match(line.strip()):
             return True             # `dump compression     ON` / `type of dump         fw-assisted`: one more row of the same table
         if fence == 'registry':
-            return bool(_REG_CONT_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()))
+            return bool(_REG_CONT_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()) or _REG_HIVE_LINE_RE.match(line.strip()))
         if fence == 'text':
             return self._text_continues(line, after_blank, prev)
         if fence == 'sql':
@@ -1629,6 +1636,8 @@ class MarkdownFormatter:
 
     def _data_loose(self, line: str) -> bool:
         """A short line that is not prose; only trusted right after a line ending in ':'."""
+        if _URL_BULLET_RE.match(line):
+            return False            # a link list is prose
         s = line.strip()
         words = s.split()
         if not s or len(words) > 14 or s.endswith((':', '.', '?', '!')) or \
@@ -1669,6 +1678,11 @@ class MarkdownFormatter:
             return False            # an item of a prose list: "- Transmits MD data to non-DOD servers;"
         if _PROSE_RE.match(item):
             return False            # "- Click "OK"." / "- Verify the settings": an instruction, not data
+        if item.endswith(':') and len(item.split()) >= 3:
+            return False            # `*On-Prem email server used at site:` introduces the list below it; it is not an entry
+        if ((re.match(r'(?:Select|Tap)\s+\S', item) and not re.search(r'\bFROM\b', item)) or re.search(r'["\u201c\u201d]\.$', item)
+                or _URL_BULLET_RE.match(line)):
+            return False            # `- Select "Properties".` (an instruction ending in a quoted label) and `- https://...` (a link list)
         words = item.split()
         if (len(words) >= 4 and item.endswith('.') and item[:1].isupper()
                 and sum(1 for w in words[1:] if w[:1].islower()) >= 2):
@@ -1684,6 +1698,8 @@ class MarkdownFormatter:
                     or not _PROSE_RE.match(s))
 
     def _text_continues(self, line: str, after_blank: bool = False, prev: str = '') -> bool:
+        if _URL_BULLET_RE.match(line):
+            return False            # a link list is prose, even inside a block that announced output
         if line[0] in ' \t':
             return True
         if self._parenthetical_sentence(line):

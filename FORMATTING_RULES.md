@@ -103,6 +103,11 @@ A heading of **level 3** is a vendor sub-heading too when the next non-blank lin
 - Data-entry bullets (`- Administrators`). A bullet is **prose** when it starts with an instruction verb (`- Click "OK".`), when it is a sentence
   (4+ words, capitalised, ends in `.`, with two or more lower-case words after the first: `- Only required services are enabled.`), or ends in `;`.
   A Title Case name ending in a period (`* Allowed Approved System Extensions.`) stays data.
+- A bullet is prose too when it starts with `Select` or `Tap` (not `Select … FROM`, which is SQL; `Select` cannot join the global prose starters because `SELECT` starts a SQL statement), when it ends in a quoted label and a
+  period (`- Select "Properties".`, BEMS) or when it is only a URL (`- https://www.niap-ccevs.org/Product/`). A link list is never data, neither after a `:` lead-in nor inside a block that announced output, and the
+  `Reference:` / `SFR ID:` lines under it stay prose (Apple iOS MDFPP). The quote rule then makes the labels bold (`- Select **Properties**.`).
+  A bullet item of three or more words that ends in `:` (`*On-Prem email server used at site:`) introduces what follows and is not data; for the same reason the first line after an announcing lead-in
+  (`… as follows:`) does not start a block when it ends in `:` and has three or more words (5.3).
 - Cipher-suite identifiers (`TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`) in prose are inline code; a line that is only a comma-separated list of them
   is a `text` block. A comma list with no spaces is not rejected for having many commas. **Bullets that are full sentences stay prose**, and so do capitalised list
   items of four or more words that contain a stop-word and no digits or symbols (`Allow traffic within the same zone (intra-zone)`);
@@ -437,6 +442,10 @@ A line that is only a registry path starts (or continues) a `registry` block: `H
 `\Software\Policies\…` tail that follows an empty `Registry Path:` line. Segments may hold spaces when the extra words are capitalised
 (`Acrobat Reader`); the last segment may not. A sentence that merely begins with a backslash (`\Windows is a folder …`) is not a path.
 
+A hive name alone on a line (`HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKLM`, `HKCU`, `HKU`, `HKCR`; backticks tolerated) **continues** an open `registry` block. Adobe Acrobat writes the value of `Registry Hive:` on the
+line below it (`Registry Hive:` / `HKEY_LOCAL_MACHINE` / `Registry Path:` / `\Software\Policies\…`), and before this rule the hive line closed the block, was coded as prose and the path opened a second block. A prose line
+between two registry layouts (`For 64 bit:`) still ends the block, so the 32-bit and the 64-bit layout stay two blocks.
+
 ### 5.13 Lower-case SQL, SQL*Plus and Oracle Net (Oracle)
 
 - A line starting with a **lower-case** `select`, `insert into`, `update`, `delete from`, `create`, `alter`, `drop`, `grant`, `revoke`, `truncate`,
@@ -460,6 +469,10 @@ A line that is only a registry path starts (or continues) a `registry` block: `H
 - Oracle Net / `tnsnames.ora` lines such as `(DESCRIPTION=`, `(ADDRESS=(PROTOCOL=tcp)…)`, `(SOURCE =` are `text` data.
 - cmd.exe `set JAVA_OPTIONS=…` (upper-case variable) is a `shell` command; `chopt` is a command; `FOR <KEYWORD>` endpoints stay in their statement.
 - A `Label: value` line whose label contains a verb (`National Security System is defined as: …`) is a sentence, not data.
+- A `Label: value` line is also a sentence when its **value** is an instruction or a paragraph: it ends in `.` and starts with a prose word (`Unix: Remove read/write/execute permissions from owner, group, and world.`,
+  `Windows: Remove Groups/Users from the executable …`) or has 12 or more words with three or more stop words (`Creating the Key File: To encrypt tables with encryption keys …`, `Description: This value controls …`,
+  `ERROR 1064 (42000): An error in SQL syntax is returned. The message …`). It no longer opens a block after a `:` lead-in or joins the block above it after a blank line. Labels in the known list (`Type`, `Value`, …)
+  and short values (`Status: enabled.`, `Account lockout duration: 15 minutes.`) stay data.
 
 ### 5.14 Docker, curl, one-line loops and Python scripts
 
@@ -877,3 +890,9 @@ em-dash sentence (`This applies -- as stated -- to all hosts.`) never matches. (
 | AOS 5.20 OS (given file, older script): `ncli rsyslog-config …` and `salt-call state.sls …` unfenced, the `flags.` row outside its block, one `salt-call` block labelled `text` | Rules added for Acropolis (5.21, 5.23) | No new rule; the file is the 5.20 counterpart of the Acropolis OS STIG |
 | HYCU Protege: `2. augenrules --load` (9 times) with only `--load` coded after the option rule; `sudo augenrules --load`, `cp …` steps plain or one span per path | Numbered command steps only had the network rule | Unix numbered command steps are one span (5.25) |
 | HYCU Protege: `ls -la /var/log/audit` listings cut after `total 4512` (the `drwx------.` rows outside the block); other listings fenced by accident | No rule for `ls -l` output; the SELinux dot after the mode string | Anchored listing and `total N` rules (5.25) |
+| BEMS 3.x (4 times): the bullet steps from `- Select "Properties".` to `- Set proper permissions for auditors …` fenced as `text`, the first four of the list inside the block and the labels left in quotes | A two-word bullet ending in a period counted as a data entry and its neighbours followed it | `Select`/`Tap` bullets, bullets ending in a quote and a period, and URL bullets are not data (5.2); the labels become bold |
+| Apple iOS MDFPP (twice): the `- https://www.niap-ccevs.org/Product/` list fenced together with `Reference: DOD policy …` and `SFR ID: FMT_SMF_EXT.1.1 #47` | URL bullets passed the loose data test after a `:` lead-in, and the block ran through the blank lines | A link list is prose; `_data_loose`, `_list_data`, `_text_start` and `_text_continues` reject URL bullets (5.2) |
+| BEMS 3.x: `*On-Prem email server used at site:` fenced alone above a numbered list (its twin `*O-365 …:` plain) | The first non-sentence line after `… as follows:` counted as announced output, and a `*word` line passed as a bullet | A line of three or more words ending in `:` is a lead-in, not output (5.3), and not a data bullet (5.2) |
+| Oracle 19c: `Unix: Remove read/write/execute permissions …` / `Windows: Remove Groups/Users …` fenced as a `text` block under "3. Alter the permissions on the executable files:" | `Label: value` lines are data after a colon lead-in, whatever the value says | A value that is an instruction or a paragraph makes the line a sentence (5.2) |
+| MariaDB 10.x: the paragraph `Creating the Key File: To encrypt tables with …` swallowed into the `[mariadb]` configuration block above it; MariaDB Server: `ERROR 1064 (42000): An error in SQL syntax is returned. The message …` fenced with its command | The same rule, after a blank line | Same fix; the vendor's paraphrase of the error is prose (5.2) |
+| Adobe Acrobat Pro DC (23 Fix Text blocks, 69 fence pairs → 46): `Registry Hive:` fenced alone, the `HKEY_LOCAL_MACHINE` line between two fences as inline code, then `Registry Path: …` / `Value Name:` / `Type:` / `Value:` in a second block. The first pass over this file only compared it with the given file, which had the same defect, and did not read the blocks | In a `registry` block only a label, a value line or a full path continued it; a bare hive name did not | A bare hive line continues the block (5.12) |
