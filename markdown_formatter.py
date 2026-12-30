@@ -183,6 +183,8 @@ _SQL_CONT_LOWER_RE = re.compile(
     r'(?i)^(?:and|or|not|inner join|left join|right join|full join|cross join|join|on|where|from|'
     r'group by|order by|having|union(?: all)?)\b')
 _SQL_SYMBOL_RE = re.compile(r"[=<>(')]|\b\w+\.\w+|\b(?:in|like|is|null)\b")
+_OPTION_MAP_RE = re.compile(r'^\s*(?:[-*]\s+)?[A-Za-z][\w.-]*\s+\(\d+\)\s+=\s+\S')           # BlockAllDownloads (3) = Block all downloads
+_BULLET_ITEM_RE = re.compile(r'^\s*[-*]\s+\S')                                   # a real bullet (not `Built-in …`, which `_LIST_RE` also counts)
 _URL_BULLET_RE = re.compile(r'^\s*[-*]\s+(?:https?|ftp)://\S+\s*$')         # - https://www.niap-ccevs.org/Product/ : a link list is prose
 _SQL_COLDEF_RE = re.compile(r'(?i)^[A-Za-z_]\w*\s+[A-Za-z]\w*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?\s+(?:GENERATED|NOT\s+NULL|NULL|DEFAULT|PRIMARY|IDENTITY|CONSTRAINT|UNIQUE)\b')
 # `SysStartTime datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL`: a column definition inside an open statement
@@ -488,7 +490,17 @@ _OUTPUT_INTRO_RE = re.compile(
 # "Registry Path:"). Segments may hold spaces; the last segment may not.
 _REG_SEG = r'\\[^\\\s]+(?: [A-Z0-9][^\\\s]*){0,3}'          # \Segment (extra words must be capitalised)
 _REG_PATH_LINE_RE = re.compile(
-    r'^(?:(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)(?:%s)+|(?:%s){2,})\\?\s*$' % (_REG_SEG, _REG_SEG))
+    r'^(?:(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)(?:%s)+|(?:%s){2,})\\?(?:\s+=\s+\S[^\n]*)?\s*$' % (_REG_SEG, _REG_SEG))   # an optional `= value` tail: ...\\PopupsAllowedForUrls\\1 = mydomain.com
+_REG_PATH_LINE_LOWER_RE = re.compile(                           # HKCU\software\policies\microsoft\office\16.0\common\security\trusted locations
+    r'^(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)(?:\\[^\\\s]+(?: [A-Za-z0-9][^\\\s]*){0,3})+\\?\s*$')
+_REG_PATH_STOP_RE = re.compile(r'(?i)\b(?:is|are|was|be|set|to|the|if|and|or|not|should|must|will|for|of|in|as|than|when|that|this|then)\b')
+
+
+def _reg_path_line(s: str) -> bool:
+    """A line that is only a registry path (a hive-prefixed one may hold lower-case words in a segment, but never a stop word)."""
+    return bool(_REG_PATH_LINE_RE.match(s) or (_REG_PATH_LINE_LOWER_RE.match(s) and not _REG_PATH_STOP_RE.search(s)))
+
+
 _REG_START_RE = re.compile(
     r'^(?:Windows Registry Editor Version|\[HKEY_|\s*\*?\s*Registry\s*(?:Hive|Path|Key)\s*[:\\]|'
     r'\s*\*?\s*(?i:Value\s+Name)\s*:)')
@@ -621,9 +633,12 @@ _QUOTED_REG_RE = re.compile(r'"((?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)\\[^"]*)"')
 _QUOTED_SHARE_RE = re.compile(r'"((?:ADMIN|IPC|[A-Z])\$)"')
 _REG_PATH_RE = re.compile(
     r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)'
-    # intermediate segments may hold spaces when the extra words are capitalised ("Acrobat Reader")
-    r'(?:\\[^\\\s,;"\'`]+(?: [A-Z0-9][^\\\s,;"\'`]*)*(?=\\))*'
-    r'\\[^\s,;"\'`]*[^\s,;"\'`.)\]>]')
+    # intermediate segments may hold spaces when the extra words are capitalised ("Acrobat Reader"), or be a <placeholder with spaces>
+    r'(?:\\(?:<[^<>\n]{1,60}>(?=\\)|[^\\\s,;"\'`]+(?: [A-Z0-9][^\\\s,;"\'`]*)*(?=\\)))*'
+    r'\\(?:<[^<>\n]{1,60}>|[^\s,;"\'`]*[^\s,;"\'`.)\]>])')
+# a registry path with a <placeholder> segment, coded as one span before the placeholder-led path rule can take its tail
+_REG_PATH_PH_RE = re.compile(
+    r'\b(?:HKLM|HKCU|HKU|HKEY_[A-Z_]+)(?:\\[^\\\s,;"\'`<]+(?: [A-Z0-9][^\\\s,;"\'`]*)*)*\\<[^<>\n]{1,60}>(?:\\[^\\\s,;"\'`]+)*(?<![.,;)\]])')
 _WIN_PATH_RE = re.compile(
     r'(?<![\w`])(?:[A-Za-z]:\\|\\\\[\w.-]+\\)'
     r'(?:[\w.$%@{}#+()-]+(?: [\w.$%@{}#+()-]+){0,3}\\)*'
@@ -753,6 +768,25 @@ class MarkdownFormatter:
             else:
                 out.append(line)
         return out
+
+    def _bullet_run_splits(self, lines: List[str], idx: int) -> bool:
+        """True when a block started at the bullet `lines[idx]` would split its list into fenced and plain items.
+
+        The run is the contiguous bullet lines (no blank line between). A prose item above the start line, or a
+        non-indented prose item below it (an indented line always continues a block, so it does not split), makes
+        the whole list prose."""
+        a = idx
+        while a > 0 and _BULLET_ITEM_RE.match(lines[a - 1]):
+            a -= 1
+        b = idx
+        while b + 1 < len(lines) and _BULLET_ITEM_RE.match(lines[b + 1]):
+            b += 1
+        for k in range(a, b + 1):
+            if k == idx or self._list_data(lines[k]) or self._data_strict(lines[k]):
+                continue
+            if k < idx or lines[k][:1] not in (' ', '\t'):
+                return True
+        return False
 
     @staticmethod
     def _followed_by_h4(lines: List[str], idx: int) -> bool:
@@ -1083,6 +1117,7 @@ class MarkdownFormatter:
         t = mask.sub(_ENVVAR_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = _URL_PH_RE.sub(lambda m: mask.put('`%s`' % m.group(0).rstrip('.,;:)')) + m.group(0)[len(m.group(0).rstrip('.,;:)')):], t)
         t = mask.sub(_PH_DRIVE_RE, lambda m: '`%s`' % m.group(0).strip(), t)
+        t = mask.sub(_REG_PATH_PH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_PH_LEAD_PATH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_SQ_CMD_PH_RE, lambda m: '`%s`' % m.group(0), t)
         t = mask.sub(_KEY_PH_RE, lambda m: '`%s`' % m.group(0), t)
@@ -1188,7 +1223,9 @@ class MarkdownFormatter:
         if not lang and self._strong_data and (line[:2] == '  ' or (
                 not self._looks_like_sentence(line) and not _PROSE_RE.match(line.strip())
                 and not _STEP_RE.match(line.strip())
-                and not (line.rstrip().endswith(':') and len(line.split()) >= 3))):     # `*On-Prem email server used at site:` is a lead-in itself
+                and not (line.rstrip().endswith(':') and len(line.split()) >= 3)     # `*On-Prem email server used at site:` is a lead-in itself
+                and not (re.match(r'^\s*[-*]+\s*[A-Za-z]', line) and line.rstrip().endswith('.') and len(line.split()) >= 6
+                         and self._stops(line) >= 2))):                              # `- direct, a proxy is never used and all other fields are ignored.`
             lang, strong = data_lang, True      # first line of announced output
         elif not lang and ((self._expect_data and self._data_loose(line))
                            or self._echoes_prev(line)):
@@ -1424,7 +1461,7 @@ class MarkdownFormatter:
     # ----------------------------------------------------------- block starts
 
     def _block_start(self, lines: List[str], idx: int, line: str) -> Optional[str]:
-        if _REG_START_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()):
+        if _REG_START_RE.match(line) or _reg_path_line(line.strip()):
             return 'registry'
         if _SQL_LOWER_START_RE.match(line.strip()) and self._sql_ahead(lines, idx):
             return 'sql'
@@ -1494,8 +1531,10 @@ class MarkdownFormatter:
         return bool(_PAREN_SENT_RE.match(s)) and len(s.split()) >= 5 and s.endswith(('.)', '!)', '?)'))
 
     def _text_start(self, lines: List[str], idx: int, line: str) -> bool:
-        if self._parenthetical_sentence(line) or _URL_BULLET_RE.match(line):
+        if self._parenthetical_sentence(line) or _URL_BULLET_RE.match(line) or _OPTION_MAP_RE.match(line):
             return False
+        if _BULLET_ITEM_RE.match(line) and self._bullet_run_splits(lines, idx):
+            return False        # one list, one kind: a bullet list with a prose item is prose, so it is never split into plain and fenced items
         if (self._expect_data and self._label_like(line) and idx + 2 < len(lines)
                 and self._label_like(lines[idx + 1]) and self._label_like(lines[idx + 2])):
             return True     # an announced run of three or more list entries ("... must include:")
@@ -1591,7 +1630,7 @@ class MarkdownFormatter:
         if prev and fence != 'registry' and _ROW2_RE.match(prev.strip()) and _ROW2_RE.match(line.strip()):
             return True             # `dump compression     ON` / `type of dump         fw-assisted`: one more row of the same table
         if fence == 'registry':
-            return bool(_REG_CONT_RE.match(line) or _REG_PATH_LINE_RE.match(line.strip()) or _REG_HIVE_LINE_RE.match(line.strip()))
+            return bool(_REG_CONT_RE.match(line) or _reg_path_line(line.strip()) or _REG_HIVE_LINE_RE.match(line.strip()))
         if fence == 'text':
             return self._text_continues(line, after_blank, prev)
         if fence == 'sql':
@@ -1636,7 +1675,7 @@ class MarkdownFormatter:
 
     def _data_loose(self, line: str) -> bool:
         """A short line that is not prose; only trusted right after a line ending in ':'."""
-        if _URL_BULLET_RE.match(line):
+        if _URL_BULLET_RE.match(line) or _OPTION_MAP_RE.match(line):
             return False            # a link list is prose
         s = line.strip()
         words = s.split()
@@ -1678,6 +1717,8 @@ class MarkdownFormatter:
             return False            # an item of a prose list: "- Transmits MD data to non-DOD servers;"
         if _PROSE_RE.match(item):
             return False            # "- Click "OK"." / "- Verify the settings": an instruction, not data
+        if _OPTION_MAP_RE.match(line) or (len(item.split()) >= 8 and item.endswith('.') and self._stops(item) >= 3):
+            return False            # `X (1) = description` (a policy option mapping) and `- direct, a proxy is never used and all other fields are ignored.`
         if item.endswith(':') and len(item.split()) >= 3:
             return False            # `*On-Prem email server used at site:` introduces the list below it; it is not an entry
         if ((re.match(r'(?:Select|Tap)\s+\S', item) and not re.search(r'\bFROM\b', item)) or re.search(r'["\u201c\u201d]\.$', item)
@@ -1698,8 +1739,8 @@ class MarkdownFormatter:
                     or not _PROSE_RE.match(s))
 
     def _text_continues(self, line: str, after_blank: bool = False, prev: str = '') -> bool:
-        if _URL_BULLET_RE.match(line):
-            return False            # a link list is prose, even inside a block that announced output
+        if _URL_BULLET_RE.match(line) or _OPTION_MAP_RE.match(line):
+            return False            # a link list / an option mapping is prose, even inside a block that announced output
         if line[0] in ' \t':
             return True
         if self._parenthetical_sentence(line):
