@@ -5,7 +5,7 @@
 ![Container Build](https://github.com/larmbuster/stig_xccdf2markdown/actions/workflows/build-container.yml/badge.svg?branch=main)
 ![STIG Converter](https://github.com/larmbuster/stig_xccdf2markdown/actions/workflows/stig-converter.yml/badge.svg?branch=main)
 
-A powerful tool that automatically downloads Security Technical Implementation Guides (STIGs) and Security Requirements Guides (SRGs) from cyber.mil and converts them into clean, readable Markdown format.
+A powerful tool that automatically downloads Security Technical Implementation Guides (STIGs), Security Requirements Guides (SRGs), and Checklists from cyber.mil and converts them into clean, readable Markdown format.
 
 ## 🚀 Quick Start
 
@@ -78,7 +78,7 @@ The workflow runs automatically every Sunday at 2 AM UTC.
 
 ## 🎯 Features
 
-- **Automated Web Scraping** - Navigates cyber.mil to find all STIG downloads
+- **Automated Web Scraping** - Navigates cyber.mil to find STIG, SRG, and Checklist downloads
 - **Batch Processing** - Downloads and converts multiple STIGs in one run
 - **Multiple Modes** - Test, full, download-only, or process-only operations
 - **Container Ready** - Podman support with rootless, secure operation

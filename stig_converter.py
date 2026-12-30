@@ -40,11 +40,15 @@ IS_CONTAINER = os.environ.get('CONTAINER_ENV', 'false').lower() == 'true'
 FORMAT_MARKDOWN = os.environ.get('STIG_FORMAT_MARKDOWN', 'true').lower() != 'false'
 
 def is_stig_or_srg_zip(link):
-    """Return whether a download link points to a STIG or SRG ZIP file."""
+    """Return whether a download link points to a STIG, SRG, or Checklist ZIP file."""
     if not link:
         return False
     lower_link = link.lower().split('?', 1)[0].split('#', 1)[0]
-    return lower_link.endswith('stig.zip') or lower_link.endswith('srg.zip')
+    return (
+        lower_link.endswith('stig.zip')
+        or lower_link.endswith('srg.zip')
+        or lower_link.endswith('checklist.zip')
+    )
 
 
 def create_directories():
@@ -54,7 +58,7 @@ def create_directories():
     print(f"Created/verified directories: '{DOWNLOAD_DIR}' and '{OUTPUT_DIR}'")
 
 def get_stig_zip_links(headless=True, max_pages_limit=None):
-    """Scrape the STIG download page using Selenium to find STIG and SRG ZIP links.
+    """Scrape the STIG download page for STIG, SRG, and Checklist ZIP links.
     
     Args:
         headless: Run browser in headless mode
@@ -262,14 +266,14 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
         except:
             print("Page content may not have loaded properly")
         
-        # Implement pagination to find all STIG and SRG ZIP files
+        # Implement pagination to find all STIG, SRG, and Checklist ZIP files
         # Strategy: The site shows pages 1-10, then clicking » shows 11-20, etc.
         # We will:
         # 1. Click pages 1-10 sequentially
         # 2. When page 10 is done and 11 is not visible, click » to reveal 11-20
         # 3. Click pages 11-20 sequentially
         # 4. Repeat this pattern until all pages are visited
-        print("Starting pagination to find all STIG and SRG ZIP files...")
+        print("Starting pagination to find all STIG, SRG, and Checklist ZIP files...")
         print("Pagination strategy: Click numbered pages sequentially, use '»' to reveal next set when needed")
         links = []
         current_page = 1  # Track the actual page number we're on
@@ -313,13 +317,13 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
                     if data_link not in links:  # Only add if not already found
                         links.append(data_link)
                         stig_links_found_on_page += 1
-                        print(f"  Found NEW STIG/SRG ZIP: {data_link}")
+                        print(f"  Found NEW STIG/SRG/Checklist ZIP: {data_link}")
                     else:
-                        print(f"  Found existing STIG/SRG ZIP: {data_link}")
+                        print(f"  Found existing STIG/SRG/Checklist ZIP: {data_link}")
             
-            print(f"Found {stig_links_found_on_page} NEW STIG/SRG ZIP files on page {current_page}")
-            print(f"Total STIG/SRG ZIP files found so far: {len(links)}")
-            print(f"Current page has {len(current_page_links)} STIG/SRG ZIP links")
+            print(f"Found {stig_links_found_on_page} NEW STIG/SRG/Checklist ZIP files on page {current_page}")
+            print(f"Total STIG/SRG/Checklist ZIP files found so far: {len(links)}")
+            print(f"Current page has {len(current_page_links)} STIG/SRG/Checklist ZIP links")
             
             # Check if we have more content than before (either more buttons OR new links)
             current_button_count = len(download_buttons)
@@ -329,7 +333,7 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
                 if current_button_count > last_button_count:
                     print(f"New content loaded! Button count increased from {last_button_count} to {current_button_count}")
                 if new_links_found:
-                    print(f"New STIG/SRG links found! {stig_links_found_on_page} new links on this page")
+                    print(f"New STIG/SRG/Checklist links found! {stig_links_found_on_page} new links on this page")
                 last_button_count = current_button_count
                 consecutive_no_new_content = 0  # Reset consecutive counter
             else:
@@ -526,7 +530,7 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
                             new_download_buttons = driver.find_elements(By.CLASS_NAME, "downloadButton")
                             new_button_count = len(new_download_buttons)
                             
-                            # Check for new STIG/SRG links
+                            # Check for new STIG/SRG/Checklist links
                             new_stig_links = 0
                             for button in new_download_buttons:
                                 data_link = button.get_attribute('data-link')
@@ -535,7 +539,7 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
                             
                             
                             if new_button_count > current_button_count or new_stig_links > 0:
-                                print(f"Direct click worked! Loaded {new_button_count - current_button_count} new download buttons and {new_stig_links} new STIG/SRG links")
+                                print(f"Direct click worked! Loaded {new_button_count - current_button_count} new download buttons and {new_stig_links} new STIG/SRG/Checklist links")
                                 # Update current page if we clicked a numbered button
                                 if clicked_page_number:
                                     current_page = clicked_page_number
@@ -686,8 +690,8 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
         print(f"\n=== PAGINATION COMPLETE ===")
         print(f"Total iterations: {pages_processed}")
         print(f"Last page visited: {current_page}")
-        print(f"Total STIG/SRG ZIP files found: {len(links)}")
-        print(f"Average STIG/SRG files per iteration: {len(links)/pages_processed:.1f}" if pages_processed > 0 else "No pages processed")
+        print(f"Total STIG/SRG/Checklist ZIP files found: {len(links)}")
+        print(f"Average STIG/SRG/Checklist files per iteration: {len(links)/pages_processed:.1f}" if pages_processed > 0 else "No pages processed")
         print(f"Pagination stopped due to: {'No more content' if consecutive_no_new_content >= max_consecutive_no_content else 'Maximum iterations reached' if pages_processed >= max_pages else 'Unknown'}")
         print("=" * 50)
         
@@ -699,7 +703,7 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
             else:
                 absolute_url = urljoin(BASE_URL, link)
             
-            # Include STIG and SRG ZIP downloads.
+            # Include STIG, SRG, and Checklist ZIP downloads.
             if is_stig_or_srg_zip(absolute_url):
                 absolute_links.append(absolute_url)
             else:
@@ -715,7 +719,7 @@ def get_stig_zip_links(headless=True, max_pages_limit=None):
         return absolute_links, cookies, pages_processed, total_download_buttons_analyzed, total_stig_zip_matches
         
     except Exception as e:
-        print(f"Error: Could not fetch STIG/SRG links using Selenium. {e}")
+        print(f"Error: Could not fetch STIG/SRG/Checklist links using Selenium. {e}")
         return [], [], 0, 0, 0
     finally:
         if driver:
@@ -858,7 +862,7 @@ def process_stig_zip(zip_path, xslt_transformer, apply_format=True):
 def parse_arguments():
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='STIG/SRG XML to Markdown Converter - Downloads STIG and SRG files from cyber.mil and converts them to Markdown',
+        description='STIG/SRG/Checklist XML to Markdown Converter - Downloads STIG, SRG, and Checklist files from cyber.mil and converts them to Markdown',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -984,7 +988,7 @@ def main():
         
         result = get_stig_zip_links(headless=headless_mode, max_pages_limit=args.max_pages)
         if not result or not result[0]:  # Check if result is empty or has no links
-            print("No STIG/SRG files to process.")
+            print("No STIG/SRG/Checklist files to process.")
             print("\nPossible solutions:")
             print("1. The site may be blocking automated access. Try accessing https://www.cyber.mil/stigs/downloads/ manually in a browser.")
             print("2. The site structure may have changed. Check if the download buttons still have 'downloadButton' class and 'data-link' attributes.")
@@ -995,7 +999,7 @@ def main():
         # Unpack all the returned values
         zip_links, cookies, pages_processed_stat, buttons_analyzed_stat, stig_matches_stat = result
         if not zip_links:
-            print("No STIG/SRG files to process.")
+            print("No STIG/SRG/Checklist files to process.")
             print("\nPossible solutions:")
             print("1. The site may be blocking automated access. Try accessing https://www.cyber.mil/stigs/downloads/ manually in a browser.")
             print("2. The site structure may have changed. Check if the download buttons still have 'downloadButton' class and 'data-link' attributes.")
@@ -1011,7 +1015,7 @@ def main():
     # 3. Handle skip-download flag
     if args.skip_download:
         print("\n--- Skipping Downloads (--skip-download flag) ---")
-        print(f"Found {len(zip_links)} STIG/SRG links but not downloading them")
+        print(f"Found {len(zip_links)} STIG/SRG/Checklist links but not downloading them")
         print("\n✅ Scraping test complete!")
         return
     
@@ -1070,8 +1074,8 @@ def main():
     print("\n📊 SCRAPING STATISTICS:")
     print(f"  • Pages processed: {pages_processed_stat}")
     print(f"  • Download buttons analyzed: {buttons_analyzed_stat}")
-    print(f"  • STIG/SRG ZIP matches found: {stig_matches_stat}")
-    print(f"  • Unique STIG/SRG ZIP links identified: {len(zip_links)}")
+    print(f"  • STIG/SRG/Checklist ZIP matches found: {stig_matches_stat}")
+    print(f"  • Unique STIG/SRG/Checklist ZIP links identified: {len(zip_links)}")
     
     print("\n💾 DOWNLOAD STATISTICS:")
     print(f"  • Files attempted to download: {len(zip_links)}")

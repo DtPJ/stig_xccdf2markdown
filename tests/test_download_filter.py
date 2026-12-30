@@ -12,6 +12,10 @@ class DownloadFilterTests(unittest.TestCase):
         self.assertTrue(is_stig_or_srg_zip("https://example.test/Product-STIG.zip"))
         self.assertTrue(is_stig_or_srg_zip("https://example.test/Product-SRG.zip"))
 
+    def test_accepts_checklist_zip_links(self):
+        self.assertTrue(is_stig_or_srg_zip("https://example.test/Product-Checklist.zip"))
+        self.assertTrue(is_stig_or_srg_zip("https://example.test/Product-CHECKLIST.ZIP?download=1"))
+
     def test_accepts_query_strings_and_mixed_case(self):
         self.assertTrue(is_stig_or_srg_zip("https://example.test/Product-SRG.ZIP?download=1"))
         self.assertTrue(is_stig_or_srg_zip("/files/Product-STIG.zip"))
