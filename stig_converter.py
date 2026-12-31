@@ -13,6 +13,7 @@ from urllib.parse import urljoin
 import time
 import random
 import argparse
+import re
 import sys
 import platform
 import io
@@ -48,6 +49,7 @@ def is_stig_or_srg_zip(link):
         lower_link.endswith('stig.zip')
         or lower_link.endswith('srg.zip')
         or lower_link.endswith('checklist.zip')
+        or re.search(r'checklist_v\d+r\d+\.zip$', lower_link) is not None
     )
 
 
